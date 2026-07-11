@@ -3,10 +3,10 @@ import Sidebar from './components/Sidebar.vue'
 </script>
 
 <template>
-  <div class="flex h-screen w-screen overflow-hidden bg-background">
-    <!-- 背景装饰图（增加 Fluent 质感） -->
-    <div class="fixed top-[-20%] left-[-10%] w-[50%] h-[50%] bg-blue-400/20 rounded-full blur-[120px] pointer-events-none"></div>
-    <div class="fixed bottom-[-20%] right-[-10%] w-[60%] h-[60%] bg-purple-400/15 rounded-full blur-[150px] pointer-events-none"></div>
+  <div class="flex h-screen w-screen overflow-hidden bg-background dark:bg-slate-950 transition-colors duration-500">
+    <!-- 背景装饰图（增加 Fluent 质感与动态呼吸） -->
+    <div class="fixed top-[-20%] left-[-10%] w-[50%] h-[50%] bg-blue-400/20 dark:bg-blue-600/10 rounded-full blur-[120px] pointer-events-none animate-blob"></div>
+    <div class="fixed bottom-[-20%] right-[-10%] w-[60%] h-[60%] bg-purple-400/15 dark:bg-purple-600/10 rounded-full blur-[150px] pointer-events-none animate-blob" style="animation-delay: 2s"></div>
 
     <Sidebar />
     

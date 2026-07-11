@@ -9,5 +9,5 @@
 }
 
 .fluent-panel {
-  @apply bg-surface backdrop-blur-acrylic border border-white/40 shadow-sm rounded-xl transition-all duration-300;
+  @apply bg-white/60 dark:bg-slate-800/60 backdrop-blur-acrylic border border-white/60 dark:border-slate-700/60 shadow-xl shadow-gray-200/40 dark:shadow-none rounded-2xl transition-all duration-300;
 }

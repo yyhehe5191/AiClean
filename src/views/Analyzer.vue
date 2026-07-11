@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick, computed } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import * as echarts from 'echarts'
+import { isDark } from '../composables/useTheme'
 import { 
   Sparkles, 
   FolderSearch, 
@@ -240,7 +241,7 @@ const initChart = () => {
     chartInstance.dispose()
   }
   
-  chartInstance = echarts.init(chartRef.value)
+  chartInstance = echarts.init(chartRef.value, isDark.value ? 'dark' : undefined)
   
   // 整理数据，展示前 5 个大项，其余的合并为“其他”
   const topItems = allItems.value.slice(0, 5)
@@ -306,6 +307,13 @@ const initChart = () => {
   
   chartInstance.setOption(option)
 }
+
+// 监听主题变化，重绘图表
+watch(isDark, () => {
+  if (status.value === 'scanned') {
+    initChart()
+  }
+})
 
 // 选中项展示缓存的 AI 分析结果
 const selectItem = (item: FileInfo) => {
@@ -419,14 +427,14 @@ const formattedReport = computed(() => {
   <div class="h-full flex flex-col space-y-6 overflow-hidden">
     <header class="flex justify-between items-center flex-shrink-0">
       <div>
-        <h2 class="text-2xl font-bold text-gray-800">磁盘空间分析</h2>
-        <p class="text-gray-500 mt-1">深度扫描文件夹大小占比，图表化直观呈现空间占用情况</p>
+        <h2 class="text-2xl font-bold text-gray-800 dark:text-gray-100 transition-colors duration-500">磁盘空间分析</h2>
+        <p class="text-gray-500 dark:text-gray-400 mt-1 transition-colors duration-500">深度扫描文件夹大小占比，图表化直观呈现空间占用情况</p>
       </div>
       <div class="flex items-center space-x-3">
         <!-- 选择特定文件夹 -->
         <button 
           @click="chooseDirectory"
-          class="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all shadow-md flex items-center space-x-2"
+          class="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-medium shadow-md shadow-blue-500/30 hover:shadow-lg hover:shadow-blue-500/40 transition-all duration-300 transform hover:-translate-y-0.5 active:scale-95 flex items-center space-x-2"
         >
           <FolderSearch class="w-4 h-4" />
           <span>选择文件夹分析</span>
@@ -436,18 +444,18 @@ const formattedReport = computed(() => {
 
     <!-- 1. 初始状态 (Idle) -->
     <div v-if="status === 'idle'" class="flex-1 fluent-panel p-8 flex flex-col items-center justify-center text-center">
-      <div class="w-32 h-32 rounded-full bg-purple-50/80 border border-purple-100 flex items-center justify-center mb-8 shadow-md relative animate-pulse">
-        <PieChart class="w-16 h-16 text-purple-600" />
-        <div class="absolute -inset-1 rounded-full border border-purple-500/20 animate-ping"></div>
+      <div class="w-32 h-32 rounded-full bg-purple-50/80 dark:bg-purple-900/30 border border-purple-100 dark:border-purple-800 flex items-center justify-center mb-8 shadow-md relative animate-pulse">
+        <PieChart class="w-16 h-16 text-purple-600 dark:text-purple-400" />
+        <div class="absolute -inset-1 rounded-full border border-purple-500/20 dark:border-purple-500/20 animate-ping"></div>
       </div>
-      <h3 class="text-2xl font-bold text-gray-800 mb-4 tracking-tight">准备好磁盘分析了吗？</h3>
-      <p class="text-gray-500 mb-10 max-w-md text-sm leading-relaxed">
+      <h3 class="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-4 tracking-tight transition-colors duration-500">准备好磁盘分析了吗？</h3>
+      <p class="text-gray-500 dark:text-gray-400 mb-10 max-w-md text-sm leading-relaxed transition-colors duration-500">
         点击下方按钮，我们将为您深度扫描当前用户目录，<br/>自动汇总空间占用情况并生成可视化饼图。
       </p>
       
       <button 
         @click="quickScanDefault"
-        class="bg-purple-600 hover:bg-purple-700 text-white px-10 py-3.5 rounded-full text-base font-medium transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 flex items-center space-x-2"
+        class="bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white px-10 py-3.5 rounded-full text-base font-semibold shadow-lg shadow-purple-500/30 hover:shadow-xl hover:shadow-purple-500/40 transition-all duration-300 transform hover:scale-105 active:scale-95 flex items-center space-x-2"
       >
         <span>一键分析</span>
       </button>
@@ -455,11 +463,11 @@ const formattedReport = computed(() => {
 
     <!-- 2. 扫描中 (Scanning) -->
     <div v-else-if="status === 'scanning'" class="flex-1 fluent-panel p-8 flex flex-col items-center justify-center text-center">
-      <div class="w-20 h-20 rounded-full border-4 border-primary/20 border-t-primary flex items-center justify-center mb-6 animate-spin">
-        <RefreshCw class="w-6 h-6 text-primary animate-reverse-spin" />
+      <div class="w-20 h-20 rounded-full border-4 border-primary/20 dark:border-blue-500/20 border-t-primary dark:border-t-blue-400 flex items-center justify-center mb-6 animate-spin">
+        <RefreshCw class="w-6 h-6 text-primary dark:text-blue-400 animate-reverse-spin" />
       </div>
-      <h3 class="text-xl font-semibold text-gray-700 mb-2">正在深度建构全盘目录树...</h3>
-      <p class="text-gray-500 max-w-sm text-sm">正在检索底层文件元数据并建立全局哈希缓存。<br/>这可能需要几秒钟，以为您带来后续毫秒级的秒开下钻体验。</p>
+      <h3 class="text-xl font-semibold text-gray-700 dark:text-gray-200 mb-2 transition-colors duration-500">正在深度建构全盘目录树...</h3>
+      <p class="text-gray-500 dark:text-gray-400 max-w-sm text-sm transition-colors duration-500">正在检索底层文件元数据并建立全局哈希缓存。<br/>这可能需要几秒钟，以为您带来后续毫秒级的秒开下钻体验。</p>
     </div>
 
     <!-- 3. 分析结果 (Scanned) -->
@@ -478,7 +486,7 @@ const formattedReport = computed(() => {
         <!-- 目录列表区域 -->
         <div class="fluent-panel flex-1 flex flex-col min-h-0 overflow-hidden">
           <!-- 当前所在路径栏/面包屑 -->
-          <div class="flex items-center justify-between bg-gray-50/70 border-b border-gray-100 px-5 py-2.5 flex-shrink-0 select-none">
+          <div class="flex items-center justify-between bg-gray-50/70 dark:bg-slate-700/50 border-b border-gray-100 dark:border-slate-600/50 px-5 py-2.5 flex-shrink-0 select-none">
             <div class="flex items-center space-x-2">
               <button 
                 @click="goBack" 
@@ -486,21 +494,21 @@ const formattedReport = computed(() => {
                 :class="[
                   'p-1.5 rounded-lg transition-all',
                   pathHistory.length > 0 
-                    ? 'hover:bg-gray-200/80 text-gray-700 cursor-pointer' 
-                    : 'text-gray-300 cursor-not-allowed'
+                    ? 'hover:bg-gray-200/80 dark:hover:bg-slate-600 text-gray-700 dark:text-gray-200 cursor-pointer' 
+                    : 'text-gray-300 dark:text-slate-500 cursor-not-allowed'
                 ]"
                 title="返回上一级"
               >
                 <ArrowLeft class="w-4 h-4" />
               </button>
-              <span class="text-xs font-bold text-gray-400 flex-shrink-0 uppercase tracking-wider">当前位置:</span>
-              <div class="flex items-center space-x-1 text-xs text-gray-600 overflow-hidden truncate">
+              <span class="text-xs font-bold text-gray-400 dark:text-slate-500 flex-shrink-0 uppercase tracking-wider">当前位置:</span>
+              <div class="flex items-center space-x-1 text-xs text-gray-600 dark:text-gray-300 overflow-hidden truncate">
                 <template v-for="(seg, idx) in pathSegments" :key="idx">
-                  <span v-if="idx > 0" class="text-gray-300 font-medium select-none">></span>
+                  <span v-if="idx > 0" class="text-gray-300 dark:text-slate-600 font-medium select-none">></span>
                   <button 
                     @click="navigateToSegment(idx)"
-                    class="hover:text-primary transition-colors font-semibold truncate hover:underline"
-                    :class="idx === pathSegments.length - 1 ? 'text-gray-800 font-bold' : 'text-gray-500'"
+                    class="hover:text-primary dark:hover:text-blue-400 transition-colors font-semibold truncate hover:underline"
+                    :class="idx === pathSegments.length - 1 ? 'text-gray-800 dark:text-gray-100 font-bold' : 'text-gray-500 dark:text-slate-400'"
                     :title="currentPath"
                   >
                     {{ seg }}
@@ -513,7 +521,7 @@ const formattedReport = computed(() => {
             <button 
               @click="batchAnalyze"
               :disabled="isBatchAnalyzing || allItems.length === 0"
-              class="ml-4 flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm border border-indigo-100"
+              class="ml-4 flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/40 hover:bg-indigo-100 dark:hover:bg-indigo-800/60 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm border border-indigo-100 dark:border-indigo-800"
             >
               <RefreshCw v-if="isBatchAnalyzing" class="w-3.5 h-3.5 animate-spin" />
               <Bot v-else class="w-3.5 h-3.5" />
@@ -522,7 +530,7 @@ const formattedReport = computed(() => {
           </div>
 
           <!-- 表格头部 -->
-          <div class="bg-gray-50/50 border-b border-gray-100 px-5 py-3 flex text-xs font-semibold text-gray-500 flex-shrink-0 uppercase tracking-wider">
+          <div class="bg-gray-50/50 dark:bg-slate-700/50 border-b border-gray-100 dark:border-slate-600/50 px-5 py-3 flex text-xs font-semibold text-gray-500 dark:text-slate-400 flex-shrink-0 uppercase tracking-wider">
             <div class="flex-1 min-w-0 mr-4">名称</div>
             <div class="w-24 text-right flex-shrink-0">大小</div>
             <div class="w-36 text-center flex-shrink-0">占比 %</div>
@@ -531,7 +539,7 @@ const formattedReport = computed(() => {
           </div>
           
           <!-- 数据行列表 -->
-          <div class="flex-1 overflow-y-auto divide-y divide-gray-100/50">
+          <div class="flex-1 overflow-y-auto divide-y divide-gray-100/50 dark:divide-slate-700/50">
             <div 
               v-for="item in allItems" 
               :key="item.path" 
@@ -540,19 +548,19 @@ const formattedReport = computed(() => {
               :class="[
                 'px-5 py-3 flex items-center text-sm transition-all duration-150 cursor-pointer select-none',
                 selectedItem?.path === item.path 
-                  ? 'bg-primary/5 border-l-2 border-primary' 
-                  : 'hover:bg-white/40 border-l-2 border-transparent'
+                  ? 'bg-primary/5 dark:bg-blue-900/20 border-l-2 border-primary dark:border-blue-400' 
+                  : 'hover:bg-white/40 dark:hover:bg-slate-700/50 border-l-2 border-transparent'
               ]"
             >
               <!-- 文件名/文件夹名 -->
               <div class="flex-1 flex items-center space-x-2.5 min-w-0 mr-4">
                 <component 
                   :is="item.is_dir ? Folder : File" 
-                  :class="['w-4 h-4 flex-shrink-0', item.is_dir ? 'text-blue-500' : 'text-gray-400']" 
+                  :class="['w-4 h-4 flex-shrink-0', item.is_dir ? 'text-blue-500 dark:text-blue-400' : 'text-gray-400 dark:text-slate-500']" 
                 />
                 <span 
                   class="font-medium truncate"
-                  :class="item.is_dir ? 'text-blue-600 hover:underline cursor-pointer' : 'text-gray-700'"
+                  :class="item.is_dir ? 'text-blue-600 dark:text-blue-400 hover:underline cursor-pointer' : 'text-gray-700 dark:text-gray-300'"
                   :title="item.name"
                 >
                   {{ item.name }}
@@ -560,19 +568,19 @@ const formattedReport = computed(() => {
               </div>
 
               <!-- 大小 -->
-              <div class="w-24 text-right font-semibold text-gray-600 text-xs flex-shrink-0">
+              <div class="w-24 text-right font-semibold text-gray-600 dark:text-gray-300 text-xs flex-shrink-0">
                 {{ formatBytes(item.size) }}
               </div>
 
               <!-- 占比 % 与进度条 -->
               <div class="w-36 flex items-center justify-center space-x-2 px-4 flex-shrink-0">
-                <div class="w-16 bg-gray-200/60 rounded-full h-1.5 overflow-hidden">
+                <div class="w-16 bg-gray-200/60 dark:bg-slate-700/60 rounded-full h-1.5 overflow-hidden">
                   <div 
-                    class="bg-primary h-full rounded-full" 
+                    class="bg-primary dark:bg-blue-500 h-full rounded-full" 
                     :style="{ width: `${totalSize > 0 ? Math.min((item.size / totalSize) * 100, 100) : 0}%` }"
                   ></div>
                 </div>
-                <span class="text-xs text-gray-500 font-semibold w-10 text-right">
+                <span class="text-xs text-gray-500 dark:text-slate-400 font-semibold w-10 text-right">
                   {{ totalSize > 0 ? ((item.size / totalSize) * 100).toFixed(1) : '0.0' }}%
                 </span>
               </div>
@@ -583,8 +591,8 @@ const formattedReport = computed(() => {
                   :class="[
                     'px-2 py-0.5 rounded-full text-[10px] font-medium border',
                     item.is_dir 
-                      ? 'bg-blue-50 text-blue-600 border-blue-100' 
-                      : 'bg-gray-100 text-gray-600 border-gray-200'
+                      ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-800' 
+                      : 'bg-gray-100 dark:bg-slate-700 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-slate-600'
                   ]"
                 >
                   {{ item.is_dir ? '文件夹' : '文件' }}
@@ -596,7 +604,7 @@ const formattedReport = computed(() => {
                 <button 
                   v-if="aiAnalysisCache[item.path]"
                   @click.stop="selectItem(item)"
-                  class="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg transition-colors shadow-sm border border-indigo-100"
+                  class="p-1.5 bg-indigo-50 dark:bg-indigo-900/40 hover:bg-indigo-100 dark:hover:bg-indigo-800/60 text-indigo-600 dark:text-indigo-400 rounded-lg transition-colors shadow-sm border border-indigo-100 dark:border-indigo-800"
                   title="查看云端 AI 分析结果"
                 >
                   <Sparkles class="w-4 h-4" />
@@ -612,7 +620,7 @@ const formattedReport = computed(() => {
                 </button> -->
                 <button 
                   @click.stop="locateInExplorer(item.path)"
-                  class="p-1.5 hover:bg-gray-100 text-gray-400 hover:text-gray-700 rounded-lg transition-colors"
+                  class="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-lg transition-colors"
                   title="在资源管理器中定位"
                 >
                   <ExternalLink class="w-4 h-4" />
@@ -620,7 +628,7 @@ const formattedReport = computed(() => {
                 <button 
                   v-if="!item.is_dir"
                   @click.stop="deleteItem(item)"
-                  class="p-1.5 hover:bg-red-50 text-red-400 hover:text-red-600 rounded-lg transition-colors"
+                  class="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-400 hover:text-red-600 dark:hover:text-red-500 rounded-lg transition-colors"
                   title="删除"
                 >
                   <Trash2 class="w-4 h-4" />
@@ -628,7 +636,7 @@ const formattedReport = computed(() => {
               </div>
             </div>
             
-            <div v-if="allItems.length === 0" class="py-8 text-center text-sm text-gray-400">
+            <div v-if="allItems.length === 0" class="py-8 text-center text-sm text-gray-400 dark:text-slate-500">
               该文件夹为空。
             </div>
           </div>
@@ -637,35 +645,33 @@ const formattedReport = computed(() => {
       </div>
 
       <!-- 右侧：AI 智能诊断栏 -->
-      <div class="w-80 fluent-panel p-5 flex flex-col flex-shrink-0 min-h-0 overflow-hidden bg-white/40">
-        <h3 class="text-base font-bold text-gray-800 mb-4 flex items-center space-x-2 flex-shrink-0">
-          <Sparkles class="w-4.5 h-4.5 text-purple-600 animate-pulse" />
+      <div class="w-80 fluent-panel p-5 flex flex-col flex-shrink-0 min-h-0 overflow-hidden bg-white/40 dark:bg-slate-800/60">
+        <h3 class="text-base font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center space-x-2 flex-shrink-0">
+          <Sparkles class="w-4.5 h-4.5 text-purple-600 dark:text-purple-400 animate-pulse" />
           <span>AI 空间诊断</span>
         </h3>
 
-        <!-- AI 未加载状态 -->
         <div v-if="!selectedItem" class="flex-1 flex flex-col items-center justify-center text-center p-4">
-          <FileQuestion class="w-12 h-12 text-gray-300 mb-4" />
-          <p class="text-sm text-gray-500">点击左侧列表中的子项，AI 将对文件安全度和清理必要性进行诊断分析。</p>
+          <FileQuestion class="w-12 h-12 text-gray-300 dark:text-slate-600 mb-4" />
+          <p class="text-sm text-gray-500 dark:text-slate-400">点击左侧列表中的子项，AI 将对文件安全度和清理必要性进行诊断分析。</p>
         </div>
 
-        <!-- AI 加载中 -->
         <div v-else-if="aiLoading" class="flex-1 flex flex-col items-center justify-center text-center p-4">
-          <RefreshCw class="w-8 h-8 text-purple-500 animate-spin mb-4" />
-          <p class="text-sm text-gray-500">AI 正在深度审查该目录并评估风险，请稍候...</p>
+          <RefreshCw class="w-8 h-8 text-purple-500 dark:text-purple-400 animate-spin mb-4" />
+          <p class="text-sm text-gray-500 dark:text-slate-400">AI 正在深度审查该目录并评估风险，请稍候...</p>
         </div>
 
         <!-- AI 诊断结果展示 -->
-        <div v-else class="flex-1 overflow-y-auto space-y-4 pr-1 text-sm text-gray-600">
+        <div v-else class="flex-1 overflow-y-auto space-y-4 pr-1 text-sm text-gray-600 dark:text-gray-300">
           <div v-for="(block, idx) in formattedReport" :key="idx" class="leading-relaxed">
             
             <!-- 标题3 -->
-            <div v-if="block.type === 'h3'" class="font-bold text-gray-800 border-b border-purple-100 pb-1.5 mb-2 text-sm text-purple-700">
+            <div v-if="block.type === 'h3'" class="font-bold text-gray-800 dark:text-gray-200 border-b border-purple-100 dark:border-purple-800 pb-1.5 mb-2 text-sm text-purple-700 dark:text-purple-400">
               {{ block.text }}
             </div>
             
             <!-- 标题4 -->
-            <div v-else-if="block.type === 'h4'" class="font-semibold text-gray-800 mt-3 mb-1 text-xs">
+            <div v-else-if="block.type === 'h4'" class="font-semibold text-gray-800 dark:text-gray-200 mt-3 mb-1 text-xs">
               {{ block.text }}
             </div>
             
@@ -675,33 +681,33 @@ const formattedReport = computed(() => {
               :class="[
                 'p-2.5 rounded-lg border font-medium flex items-center space-x-2 text-xs my-2',
                 block.text.includes('安全') 
-                  ? 'bg-green-50 text-green-700 border-green-200/60' 
+                  ? 'bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-400 border-green-200/60 dark:border-green-800' 
                   : block.text.includes('危险') 
-                    ? 'bg-red-50 text-red-700 border-red-200/60 animate-pulse' 
-                    : 'bg-yellow-50 text-yellow-700 border-yellow-200/60'
+                    ? 'bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-400 border-red-200/60 dark:border-red-800 animate-pulse' 
+                    : 'bg-yellow-50 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 border-yellow-200/60 dark:border-yellow-800'
               ]"
             >
               <span>{{ block.text }}</span>
             </div>
             
             <!-- Key-Value 行 -->
-            <div v-else-if="block.type === 'kv'" class="flex flex-col bg-gray-50/50 p-2 rounded border border-gray-100/60 text-xs mb-1.5">
-              <span class="text-gray-400 font-medium">{{ block.key }}</span>
-              <span class="text-gray-700 font-semibold break-all select-all mt-0.5">{{ block.val }}</span>
+            <div v-else-if="block.type === 'kv'" class="flex flex-col bg-gray-50/50 dark:bg-slate-700/50 p-2 rounded border border-gray-100/60 dark:border-slate-600/50 text-xs mb-1.5">
+              <span class="text-gray-400 dark:text-slate-500 font-medium">{{ block.key }}</span>
+              <span class="text-gray-700 dark:text-gray-300 font-semibold break-all select-all mt-0.5">{{ block.val }}</span>
             </div>
             
             <!-- 普通段落 -->
-            <p v-else class="text-gray-600 text-xs leading-normal">
+            <p v-else class="text-gray-600 dark:text-gray-400 text-xs leading-normal">
               {{ block.text }}
             </p>
 
           </div>
 
           <!-- 定位和删除的侧边快捷操作 -->
-          <div class="pt-4 border-t border-gray-100/60 flex space-x-2 flex-shrink-0">
+          <div class="pt-4 border-t border-gray-100/60 dark:border-slate-700/50 flex space-x-2 flex-shrink-0">
             <button 
               @click="locateInExplorer(selectedItem.path)"
-              class="flex-1 border border-gray-200 hover:border-gray-300 text-gray-700 px-3 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center space-x-1 hover:bg-gray-50"
+              class="flex-1 border border-gray-200 dark:border-slate-600 hover:border-gray-300 dark:hover:border-slate-500 text-gray-700 dark:text-gray-300 px-3 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center space-x-1 hover:bg-gray-50 dark:hover:bg-slate-700"
             >
               <ExternalLink class="w-3.5 h-3.5" />
               <span>打开位置</span>
@@ -721,22 +727,22 @@ const formattedReport = computed(() => {
 
     <!-- 删除确认弹窗 -->
     <div v-if="showDeleteModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm transition-opacity">
-      <div class="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all border border-gray-100">
+      <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all border border-gray-100 dark:border-slate-700">
         <div class="p-6">
-          <div class="flex items-center justify-center w-14 h-14 mx-auto bg-red-50 rounded-full mb-5">
-            <AlertTriangle class="w-7 h-7 text-red-500" />
+          <div class="flex items-center justify-center w-14 h-14 mx-auto bg-red-50 dark:bg-red-900/30 rounded-full mb-5">
+            <AlertTriangle class="w-7 h-7 text-red-500 dark:text-red-400" />
           </div>
-          <h3 class="text-lg font-bold text-center text-gray-900 mb-2">确认永久删除？</h3>
-          <p class="text-sm text-center text-gray-500 mb-6">
+          <h3 class="text-lg font-bold text-center text-gray-900 dark:text-gray-100 mb-2">确认永久删除？</h3>
+          <p class="text-sm text-center text-gray-500 dark:text-gray-400 mb-6">
             您确定要彻底清理 {{ itemToDelete?.is_dir ? '文件夹' : '文件' }} <br/>
-            <span class="font-bold text-gray-800">{{ itemToDelete?.name }}</span> 吗？<br/><br/>
-            <span class="text-red-500 font-medium px-3 py-1 bg-red-50 rounded text-xs">警告：此操作不可恢复，将释放 {{ formatBytes(itemToDelete?.size || 0) }} 空间</span>
+            <span class="font-bold text-gray-800 dark:text-gray-200">{{ itemToDelete?.name }}</span> 吗？<br/><br/>
+            <span class="text-red-500 dark:text-red-400 font-medium px-3 py-1 bg-red-50 dark:bg-red-900/30 rounded text-xs">警告：此操作不可恢复，将释放 {{ formatBytes(itemToDelete?.size || 0) }} 空间</span>
           </p>
           <div class="flex space-x-3">
-            <button @click="showDeleteModal = false" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold transition-colors disabled:opacity-50">
+            <button @click="showDeleteModal = false" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 text-gray-700 dark:text-gray-200 rounded-xl font-semibold transition-colors disabled:opacity-50">
               取消
             </button>
-            <button @click="confirmDelete" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-all shadow-sm shadow-red-200 flex justify-center items-center disabled:opacity-50">
+            <button @click="confirmDelete" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-red-500 hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-700 text-white rounded-xl font-semibold transition-all shadow-sm shadow-red-200 dark:shadow-none flex justify-center items-center disabled:opacity-50">
               <Loader2 v-if="isDeleting" class="w-4 h-4 animate-spin mr-1.5" />
               <span>{{ isDeleting ? '清理中...' : '确定删除' }}</span>
             </button>
