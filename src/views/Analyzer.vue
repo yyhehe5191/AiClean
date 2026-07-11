@@ -17,7 +17,8 @@ import {
   Bot,
   AlertTriangle,
   Loader2,
-  PieChart
+  PieChart,
+  X
 } from 'lucide-vue-next'
 
 interface FileInfo {
@@ -46,6 +47,7 @@ const aiAnalysisText = ref('')
 const aiLoading = ref(false)
 const isBatchAnalyzing = ref(false)
 const aiAnalysisCache = ref<Record<string, string>>({})
+const isAiPanelOpen = ref(true)
 
 // ECharts 实例和容器
 const chartRef = ref<HTMLDivElement | null>(null)
@@ -323,6 +325,7 @@ const selectItem = (item: FileInfo) => {
   } else {
     aiAnalysisText.value = '暂无分析数据，请点击上方“✨ DeepSeek 批量分析”按钮获取当前目录下所有文件的深度诊断。'
   }
+  isAiPanelOpen.value = true
 }
 
 const showDeleteModal = ref(false)
@@ -387,6 +390,9 @@ const handleResize = () => {
 
 onMounted(async () => {
   window.addEventListener('resize', handleResize)
+  if (window.innerWidth < 1024) {
+    isAiPanelOpen.value = false
+  }
   try {
     selectedDir.value = await invoke<string>('get_default_scan_dir')
   } catch (e) {
@@ -431,6 +437,22 @@ const formattedReport = computed(() => {
         <p class="text-gray-500 dark:text-gray-400 mt-1 transition-colors duration-500">深度扫描文件夹大小占比，图表化直观呈现空间占用情况</p>
       </div>
       <div class="flex items-center space-x-3">
+        <!-- AI 诊断面板开关 -->
+        <button 
+          v-if="status === 'scanned'"
+          @click="isAiPanelOpen = !isAiPanelOpen"
+          :class="[
+            'px-4 py-2.5 border rounded-xl text-sm font-semibold transition-all duration-300 flex items-center space-x-2 shadow-sm active:scale-95',
+            isAiPanelOpen 
+              ? 'bg-purple-50 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/40' 
+              : 'bg-white dark:bg-slate-700 border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-600'
+          ]"
+          title="切换 AI 空间诊断面板"
+        >
+          <Sparkles class="w-4 h-4" :class="isAiPanelOpen ? 'text-purple-600 dark:text-purple-400 animate-pulse' : 'text-gray-500 dark:text-gray-400'" />
+          <span>{{ isAiPanelOpen ? '隐藏 AI 诊断' : 'AI 空间诊断' }}</span>
+        </button>
+
         <!-- 选择特定文件夹 -->
         <button 
           @click="chooseDirectory"
@@ -471,7 +493,7 @@ const formattedReport = computed(() => {
     </div>
 
     <!-- 3. 分析结果 (Scanned) -->
-    <div v-else class="flex-1 flex space-x-6 min-h-0 overflow-hidden">
+    <div v-else class="flex-1 flex min-h-0 overflow-hidden">
       <!-- 左侧内容区：饼图 + 列表 -->
       <div class="flex-1 flex flex-col space-y-6 min-h-0 overflow-hidden">
         
@@ -645,11 +667,25 @@ const formattedReport = computed(() => {
       </div>
 
       <!-- 右侧：AI 智能诊断栏 -->
-      <div class="w-80 fluent-panel p-5 flex flex-col flex-shrink-0 min-h-0 overflow-hidden bg-white/40 dark:bg-slate-800/60">
-        <h3 class="text-base font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center space-x-2 flex-shrink-0">
-          <Sparkles class="w-4.5 h-4.5 text-purple-600 dark:text-purple-400 animate-pulse" />
-          <span>AI 空间诊断</span>
-        </h3>
+      <div 
+        :class="[
+          'fluent-panel flex flex-col flex-shrink-0 min-h-0 overflow-hidden bg-white/40 dark:bg-slate-800/60 transition-all duration-300 ease-in-out',
+          isAiPanelOpen ? 'w-72 p-5 ml-6 opacity-100' : 'w-0 p-0 ml-0 border-0 opacity-0 pointer-events-none'
+        ]"
+      >
+        <div class="flex justify-between items-center mb-4 flex-shrink-0">
+          <h3 class="text-base font-bold text-gray-800 dark:text-gray-100 flex items-center space-x-2">
+            <Sparkles class="w-4.5 h-4.5 text-purple-600 dark:text-purple-400 animate-pulse" />
+            <span>AI 空间诊断</span>
+          </h3>
+          <button 
+            @click="isAiPanelOpen = false"
+            class="p-1 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-lg transition-colors"
+            title="隐藏诊断面板"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
 
         <div v-if="!selectedItem" class="flex-1 flex flex-col items-center justify-center text-center p-4">
           <FileQuestion class="w-12 h-12 text-gray-300 dark:text-slate-600 mb-4" />
