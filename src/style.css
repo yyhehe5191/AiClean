@@ -1,0 +1,13 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-background text-gray-900 font-sans antialiased m-0 p-0 h-screen w-screen overflow-hidden;
+  }
+}
+
+.fluent-panel {
+  @apply bg-surface backdrop-blur-acrylic border border-white/40 shadow-sm rounded-xl transition-all duration-300;
+}
