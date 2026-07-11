@@ -347,7 +347,7 @@ const formattedReport = computed(() => {
             :checked="isAllSelected"
             :indeterminate="isIndeterminate"
             @change="toggleSelectAll"
-            class="w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary/20 accent-primary"
+            class="custom-checkbox w-[18px] h-[18px]"
           />
         </div>
         <div class="flex-1 min-w-0 mr-4">文件名</div>
@@ -372,7 +372,7 @@ const formattedReport = computed(() => {
               type="checkbox" 
               :checked="selectedPaths.has(file.path)"
               @change="toggleSelect(file.path)"
-              class="w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary/20 accent-primary"
+              class="custom-checkbox w-[18px] h-[18px]"
             />
           </div>
 

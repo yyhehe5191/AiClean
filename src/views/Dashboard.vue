@@ -11,7 +11,8 @@ import {
   CheckCircle, 
   Info, 
   ArrowLeft,
-  HardDrive
+  HardDrive,
+  Sparkles
 } from 'lucide-vue-next'
 
 interface FileInfo {
@@ -28,8 +29,8 @@ interface ScanResult {
   total_size: number;
 }
 
-// 状态定义：'idle' | 'scanning' | 'scanned' | 'cleaning' | 'done'
-const status = ref<'idle' | 'scanning' | 'scanned' | 'cleaning' | 'done'>('idle')
+// 状态定义：'idle' | 'scanning' | 'scanned' | 'cleaning' | 'cleaned'
+const status = ref<'idle' | 'scanning' | 'scanned' | 'cleaning' | 'cleaned'>('idle')
 const allFiles = ref<FileInfo[]>([])
 const totalSize = ref(0)
 const cleanedSize = ref(0)
@@ -37,21 +38,34 @@ const currentScanningFile = ref('')
 const expandedCategories = ref<Record<string, boolean>>({
   UserTemp: false,
   SystemTemp: false,
-  LogFiles: false
+  LogFiles: false,
+  EmptyDir: false
 })
+
+const displayLimits = ref<Record<string, number>>({
+  UserTemp: 100,
+  SystemTemp: 100,
+  LogFiles: 100,
+  EmptyDir: 100
+})
+
+const loadMore = (catId: string) => {
+  displayLimits.value[catId] += 200
+}
 
 // 分类配置
 const categories = [
   { id: 'UserTemp', name: '用户临时缓存', desc: '软件运行过程中产生的本地临时缓存文件，可以安全清理。' },
   { id: 'SystemTemp', name: '系统垃圾文件', desc: '系统或后台服务产生的临时工作文件，释放后不影响系统运行。' },
-  { id: 'LogFiles', name: '系统日志文件', desc: '软件及系统记录的日志和报错信息，主要用于排故，日常无用。' }
+  { id: 'LogFiles', name: '系统日志文件', desc: '软件及系统记录的日志和报错信息，主要用于排故，日常无用。' },
+  { id: 'EmptyDir', name: '空目录', desc: '各扫描路径下检测到的空文件夹，清理后不影响任何功能。' }
 ]
 
 // 各分类下的文件
 const filesByCategory = computed(() => {
-  const map: Record<string, FileInfo[]> = { UserTemp: [], SystemTemp: [], LogFiles: [] }
+  const map: Record<string, FileInfo[]> = { UserTemp: [], SystemTemp: [], LogFiles: [], EmptyDir: [] }
   allFiles.value.forEach(file => {
-    if (map[file.category]) {
+    if (map[file.category] !== undefined) {
       map[file.category].push(file)
     } else {
       map.UserTemp.push(file) // 兜底
@@ -62,7 +76,7 @@ const filesByCategory = computed(() => {
 
 // 各分类的总大小
 const sizeByCategory = computed(() => {
-  const map: Record<string, number> = { UserTemp: 0, SystemTemp: 0, LogFiles: 0 }
+  const map: Record<string, number> = { UserTemp: 0, SystemTemp: 0, LogFiles: 0, EmptyDir: 0 }
   allFiles.value.forEach(file => {
     if (map[file.category] !== undefined) {
       map[file.category] += file.size
@@ -75,7 +89,7 @@ const sizeByCategory = computed(() => {
 
 // 选中的分类总大小
 const selectedSizeByCategory = computed(() => {
-  const map: Record<string, number> = { UserTemp: 0, SystemTemp: 0, LogFiles: 0 }
+  const map: Record<string, number> = { UserTemp: 0, SystemTemp: 0, LogFiles: 0, EmptyDir: 0 }
   allFiles.value.forEach(file => {
     if (selectedPaths.value.has(file.path)) {
       if (map[file.category] !== undefined) {
@@ -185,7 +199,7 @@ const startClean = async () => {
   try {
     const size = await invoke<number>('clean_files', { paths: pathsToClean })
     cleanedSize.value = size
-    status.value = 'done'
+    status.value = 'cleaned'
   } catch (err) {
     console.error(err)
     status.value = 'scanned'
@@ -199,11 +213,24 @@ const reset = () => {
   allFiles.value = []
   totalSize.value = 0
   selectedPaths.value.clear()
+  Object.keys(displayLimits.value).forEach(key => displayLimits.value[key] = 100)
 }
 
 // 展开/收起分类
 const toggleCategoryExpand = (catId: string) => {
   expandedCategories.value[catId] = !expandedCategories.value[catId]
+}
+
+// 滚动到底部自动加载更多
+const handleScroll = (event: Event, catId: string) => {
+  const target = event.currentTarget as HTMLElement
+  if (!target) return
+  const threshold = 30 // 触发加载的距离阈值(像素)
+  if (target.scrollHeight - target.scrollTop - target.clientHeight <= threshold) {
+    if (filesByCategory.value[catId].length > displayLimits.value[catId]) {
+      loadMore(catId)
+    }
+  }
 }
 </script>
 
@@ -300,7 +327,7 @@ const toggleCategoryExpand = (catId: string) => {
                 :checked="isCategoryAllSelected(cat.id)"
                 :indeterminate="isCategoryIndeterminate(cat.id)"
                 @change="toggleCategorySelect(cat.id)"
-                class="w-4.5 h-4.5 text-primary border-gray-300 rounded focus:ring-primary/20 accent-primary"
+                class="custom-checkbox w-[18px] h-[18px]"
               />
               <button 
                 @click="toggleCategoryExpand(cat.id)" 
@@ -330,9 +357,10 @@ const toggleCategoryExpand = (catId: string) => {
           <div 
             v-if="expandedCategories[cat.id] && filesByCategory[cat.id].length > 0" 
             class="bg-gray-50/40 dark:bg-slate-800/80 border-t border-gray-100 dark:border-slate-700/50 divide-y divide-gray-100 dark:divide-slate-700/50 max-h-60 overflow-y-auto"
+            @scroll="handleScroll($event, cat.id)"
           >
             <div 
-              v-for="file in filesByCategory[cat.id]" 
+              v-for="file in filesByCategory[cat.id].slice(0, displayLimits[cat.id])" 
               :key="file.path" 
               class="px-8 py-2.5 flex items-center justify-between hover:bg-white/60 dark:hover:bg-slate-700/50 transition-colors text-xs text-gray-600 dark:text-gray-300"
             >
@@ -341,7 +369,7 @@ const toggleCategoryExpand = (catId: string) => {
                   type="checkbox" 
                   :checked="selectedPaths.has(file.path)"
                   @change="toggleFileSelect(file.path)"
-                  class="w-3.5 h-3.5 text-primary border-gray-300 rounded focus:ring-primary/20 accent-primary"
+                  class="custom-checkbox custom-checkbox-sm w-3.5 h-3.5"
                 />
                 <FileText class="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
                 <span class="truncate font-medium text-gray-700 dark:text-gray-200" :title="file.name">{{ file.name }}</span>
@@ -350,6 +378,15 @@ const toggleCategoryExpand = (catId: string) => {
               <div class="flex-shrink-0 text-gray-500 dark:text-gray-400 font-medium">
                 {{ formatBytes(file.size) }}
               </div>
+            </div>
+            
+            <!-- 自动加载更多提示 -->
+            <div 
+              v-if="filesByCategory[cat.id].length > displayLimits[cat.id]" 
+              class="py-3 flex justify-center items-center space-x-2 text-xs text-gray-400 dark:text-slate-500 font-medium bg-gray-50/50 dark:bg-slate-800/50 border-t border-gray-100/50 dark:border-slate-700/30"
+            >
+              <RefreshCw class="w-3 h-3 animate-spin text-gray-400 dark:text-slate-500" />
+              <span>自动加载中 (剩余 {{ filesByCategory[cat.id].length - displayLimits[cat.id] }} 项)</span>
             </div>
           </div>
           <div 
@@ -380,7 +417,7 @@ const toggleCategoryExpand = (catId: string) => {
         <Sparkles class="w-16 h-16 text-green-500 dark:text-green-400" />
       </div>
       <h3 class="text-3xl font-bold text-gray-800 dark:text-gray-100 mb-3">清理完成！</h3>
-      <p class="text-gray-500 dark:text-gray-400 mb-1 max-w-md text-lg">成功释放了 <span class="text-green-600 dark:text-green-400 font-bold">{{ formatBytes(cleanedTotalSize) }}</span> 的磁盘空间</p>
+      <p class="text-gray-500 dark:text-gray-400 mb-1 max-w-md text-lg">成功释放了 <span class="text-green-600 dark:text-green-400 font-bold">{{ formatBytes(cleanedSize) }}</span> 的磁盘空间</p>
       <p class="text-gray-400 dark:text-slate-500 mb-8 max-w-md text-sm">你的电脑现在如火箭般轻盈 🚀</p>
       
       <button 

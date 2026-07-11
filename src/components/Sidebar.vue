@@ -8,9 +8,36 @@ const router = useRouter()
 const route = useRoute()
 
 const menuItems = [
-  { name: 'Dashboard', path: '/', icon: LayoutDashboard, label: '常规清理' },
-  { name: 'Analyzer', path: '/analyzer', icon: PieChart, label: '磁盘分析' },
-  { name: 'Scanner', path: '/scanner', icon: HardDrive, label: '大文件扫描' },
+  { 
+    name: 'Dashboard', 
+    path: '/', 
+    icon: LayoutDashboard, 
+    label: '常规清理',
+    activeBg: 'from-blue-500/10 to-transparent',
+    activeBar: 'bg-blue-500',
+    activeIcon: 'text-blue-500',
+    activeText: 'text-blue-600 dark:text-blue-400 font-bold'
+  },
+  { 
+    name: 'Analyzer', 
+    path: '/analyzer', 
+    icon: PieChart, 
+    label: '磁盘分析',
+    activeBg: 'from-purple-500/10 to-transparent',
+    activeBar: 'bg-purple-500',
+    activeIcon: 'text-purple-500',
+    activeText: 'text-purple-600 dark:text-purple-400 font-bold'
+  },
+  { 
+    name: 'Scanner', 
+    path: '/scanner', 
+    icon: HardDrive, 
+    label: '大文件扫描',
+    activeBg: 'from-emerald-500/10 to-transparent',
+    activeBar: 'bg-emerald-500',
+    activeIcon: 'text-emerald-500',
+    activeText: 'text-emerald-600 dark:text-emerald-400 font-bold'
+  },
 ]
 
 const navigateTo = (path: string) => {
@@ -33,12 +60,12 @@ const navigateTo = (path: string) => {
         :key="item.path"
         @click="navigateTo(item.path)"
         class="w-full relative group px-4 py-3.5 rounded-xl transition-all duration-300 flex items-center space-x-3 hover:translate-x-1"
-        :class="route.path === item.path ? 'bg-gradient-to-r from-primary/10 to-transparent' : 'hover:bg-white/60'"
+        :class="route.path === item.path ? `bg-gradient-to-r ${item.activeBg}` : 'hover:bg-white/60 dark:hover:bg-slate-700/50'"
       >
-        <div v-if="route.path === item.path" class="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r-md"></div>
+        <div v-if="route.path === item.path" class="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 rounded-r-md" :class="item.activeBar"></div>
         
-        <component :is="item.icon" class="w-5 h-5 transition-colors" :class="route.path === item.path ? 'text-primary' : 'text-gray-400 group-hover:text-gray-600'" />
-        <span class="font-medium tracking-wide text-sm" :class="route.path === item.path ? 'text-primary dark:text-blue-400 font-bold' : 'text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100'">{{ item.label }}</span>
+        <component :is="item.icon" class="w-5 h-5 transition-colors" :class="route.path === item.path ? item.activeIcon : 'text-gray-400 dark:text-slate-500 group-hover:text-gray-600 dark:group-hover:text-gray-300'" />
+        <span class="font-medium tracking-wide text-sm" :class="route.path === item.path ? item.activeText : 'text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100'">{{ item.label }}</span>
       </button>
     </nav>
     

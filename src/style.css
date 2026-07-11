@@ -6,8 +6,105 @@
   body {
     @apply bg-background text-gray-900 font-sans antialiased m-0 p-0 h-screen w-screen overflow-hidden;
   }
+
+  /* Global Scrollbar Styling (WebKit/WebView2) */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply bg-gray-300 dark:bg-slate-600 rounded-full border-[2px] border-solid border-transparent bg-clip-padding;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-gray-400 dark:bg-slate-500;
+  }
 }
 
 .fluent-panel {
   @apply bg-white/60 dark:bg-slate-800/60 backdrop-blur-acrylic border border-white/60 dark:border-slate-700/60 shadow-xl shadow-gray-200/40 dark:shadow-none rounded-2xl transition-all duration-300;
+}
+
+@layer components {
+  /* Ultra-Premium Checkbox Base */
+  .custom-checkbox {
+    @apply appearance-none w-[18px] h-[18px] rounded-[6px] bg-white/70 dark:bg-slate-800/70 backdrop-blur-md transition-all duration-300 cursor-pointer relative flex items-center justify-center flex-shrink-0 outline-none;
+    /* Delicate inset border for a soft, premium feel */
+    box-shadow: inset 0 0 0 1px rgba(100, 116, 139, 0.25), 0 1px 2px rgba(0,0,0,0.03);
+  }
+
+  .dark .custom-checkbox {
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.2), 0 1px 2px rgba(0,0,0,0.1);
+  }
+
+  /* Hover State - Soft glow and scale */
+  .custom-checkbox:hover {
+    @apply scale-[1.08] bg-white dark:bg-slate-700;
+    box-shadow: inset 0 0 0 1.2px #0067c0, 0 4px 12px rgba(0, 103, 192, 0.15);
+  }
+  
+  .dark .custom-checkbox:hover {
+    box-shadow: inset 0 0 0 1.2px #3b82f6, 0 4px 12px rgba(59, 130, 246, 0.2);
+  }
+
+  /* Active Press - Spring-like tactile feedback */
+  .custom-checkbox:active {
+    @apply scale-[0.92];
+  }
+
+  /* Checked & Indeterminate States */
+  .custom-checkbox:checked,
+  .custom-checkbox:indeterminate {
+    @apply bg-primary scale-100;
+    box-shadow: inset 0 0 0 1px #0067c0, 0 4px 14px rgba(0, 103, 192, 0.4) !important;
+  }
+  
+  .dark .custom-checkbox:checked,
+  .dark .custom-checkbox:indeterminate {
+    @apply bg-blue-500;
+    box-shadow: inset 0 0 0 1px #3b82f6, 0 4px 14px rgba(59, 130, 246, 0.45) !important;
+  }
+
+  /* Checkmark Container */
+  .custom-checkbox::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-size: 60% 60%;
+    background-position: center;
+    background-repeat: no-repeat;
+    opacity: 0;
+    /* Start small and slightly rotated for a dynamic pop-in effect */
+    transform: scale(0.3) rotate(-15deg);
+    transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); /* Custom spring easing */
+  }
+
+  /* Checked State Checkmark (Perfectly proportioned, modern stroke) */
+  .custom-checkbox:checked::after {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+
+  /* Indeterminate State (Minus sign) */
+  .custom-checkbox:indeterminate::after {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+    background-size: 55% 55%;
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+
+  /* Small variant for nested lists */
+  .custom-checkbox-sm {
+    @apply w-3.5 h-3.5 rounded-[4.5px];
+  }
+  
+  .custom-checkbox-sm::after {
+    background-size: 68% 68%;
+  }
 }

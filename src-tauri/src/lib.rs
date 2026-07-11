@@ -48,8 +48,14 @@ async fn clean_files(paths: Vec<String>) -> Result<u64, String> {
     for path in paths {
         if let Ok(metadata) = std::fs::metadata(&path) {
             let size = metadata.len();
-            if std::fs::remove_file(&path).is_ok() {
-                cleaned_size += size;
+            if metadata.is_dir() {
+                if std::fs::remove_dir_all(&path).is_ok() {
+                    cleaned_size += size;
+                }
+            } else {
+                if std::fs::remove_file(&path).is_ok() {
+                    cleaned_size += size;
+                }
             }
         }
     }
@@ -231,7 +237,19 @@ async fn batch_analyze_with_deepseek(files: Vec<scanner::FileInfo>) -> Result<st
     use reqwest::Client;
     use serde_json::json;
 
-    let api_key = env::var("DEEPSEEK_API_KEY").unwrap_or_else(|_| "sk-3e11f746dd6847bbbccf530b61a8c788".to_string());
+    // Load config from config.json (checks current dir and parent dir)
+    let config_content = std::fs::read_to_string("config.json")
+        .or_else(|_| std::fs::read_to_string("../config.json"))
+        .unwrap_or_else(|_| "{}".to_string());
+    let config: serde_json::Value = serde_json::from_str(&config_content).unwrap_or(serde_json::json!({}));
+
+    // Read API key from env or config file
+    let api_key = env::var("DEEPSEEK_API_KEY")
+        .or_else(|_| config["deepseek_api_key"].as_str().map(String::from).ok_or(env::VarError::NotPresent))
+        .unwrap_or_else(|_| "sk-3e11f746dd6847bbbccf530b61a8c788".to_string());
+        
+    // Read chunk size from config file (fallback to 20)
+    let chunk_size = config["deepseek_chunk_size"].as_u64().map(|v| v as usize).unwrap_or(20);
     
     // Fallback to Mock if no real API key is configured
     if api_key.is_empty() {
@@ -279,67 +297,111 @@ async fn batch_analyze_with_deepseek(files: Vec<scanner::FileInfo>) -> Result<st
     }
 
 
-    let mut file_summaries = String::new();
-    for (i, f) in files.iter().enumerate() {
-        if i > 50 { break; } // limit to 50 for API safety
-        let t = if f.is_dir { "Directory" } else { "File" };
+    use std::sync::Arc;
+    let client = Arc::new(Client::new());
+    let api_key = Arc::new(api_key);
+    
+    let mut tasks = Vec::new();
+
+    // Use configurable chunk size and spawn concurrent tasks
+    for chunk in files.chunks(chunk_size) {
+        let chunk_owned = chunk.to_vec();
+        let client_clone = Arc::clone(&client);
+        let api_key_clone = Arc::clone(&api_key);
         
-        let mut sample_contents = String::new();
-        if f.is_dir {
-            if let Ok(entries) = std::fs::read_dir(&f.path) {
-                let mut samples = Vec::new();
-                for entry in entries.filter_map(|e| e.ok()).take(10) {
-                    if let Ok(file_name) = entry.file_name().into_string() {
-                        samples.push(file_name);
+        let task = tokio::spawn(async move {
+            let mut file_summaries = String::new();
+            for f in &chunk_owned {
+                let t = if f.is_dir { "Directory" } else { "File" };
+                let mut sample_contents = String::new();
+                if f.is_dir {
+                    if let Ok(entries) = std::fs::read_dir(&f.path) {
+                        let mut samples = Vec::new();
+                        for entry in entries.filter_map(|e| e.ok()).take(10) {
+                            if let Ok(file_name) = entry.file_name().into_string() {
+                                samples.push(file_name);
+                            }
+                        }
+                        if !samples.is_empty() {
+                            sample_contents = format!("Sample Contents: [{}]", samples.join(", "));
+                        }
                     }
                 }
-                if !samples.is_empty() {
-                    sample_contents = format!("Sample Contents: [{}]", samples.join(", "));
-                }
+                file_summaries.push_str(&format!("Name: {}, Path: {}, SizeBytes: {}, Type: {}, Extension: {} {}\n", f.name, f.path, f.size, t, f.extension, sample_contents));
             }
-        }
+
+            let prompt = format!(
+                "你是一个专业的 Windows 磁盘清理助手。请分析以下文件/文件夹列表。\n\
+                对于每个项目，请严格根据它所在的完整 'Path' (路径) 来判断上下文。如果它是一个文件夹（Type: Directory），我会提供 'Sample Contents' (下级内容抽样)，请你务必结合这些子文件特征来综合推断该文件夹的真实功能与删除风险。\n\
+                【重要安全规则】：\n\
+                凡是路径中包含 'AppData'、'Program Files'、'ProgramData'、'Windows'、'System32'、'SysWOW64'、'Boot'、'Recovery'、'System Volume Information' 等系统或软件核心目录的，无论它叫什么，请务必将其判定为【🔴 危险】或【🟡 极度谨慎】，警告用户其中包含重要系统/软件数据，删除将导致系统崩溃或数据丢失。\n\
+                你必须返回一个 JSON 对象，其中 Key 是我提供的确切 'Name'，Value 是你分析的 Markdown 字符串。\n\
+                在 Markdown 字符串中，你必须严格使用以下模板格式输出（确保有这些粗体字段）：\n\n\
+                ### [判定结果标题，例如：🟢 安全 (建议清理) / 🟡 谨慎 / 🔴 危险]\n\
+                - **路径**: [原样输出完整路径]\n\
+                - **大小**: [将 SizeBytes 转换为可读格式，如 KB/MB/GB]\n\
+                - **作用**: [用中文解释它的作用，如果是文件夹，请结合 Sample Contents 进行深度解读]\n\
+                - **删除后果**: [说明如果删除会导致什么后果]\n\n\
+                待分析的文件列表：\n{}", file_summaries
+            );
+
+            let res = client_clone.post("https://api.deepseek.com/chat/completions")
+                .header("Authorization", format!("Bearer {}", api_key_clone))
+                .json(&json!({
+                    "model": "deepseek-chat",
+                    "messages": [
+                        {"role": "user", "content": prompt}
+                    ],
+                    "response_format": {"type": "json_object"}
+                }))
+                .send()
+                .await;
+
+            match res {
+                Ok(response) => {
+                    let status = response.status();
+                    if !status.is_success() {
+                        let err_text = response.text().await.unwrap_or_default();
+                        return Err(format!("API请求失败 (HTTP {}): {}", status, err_text));
+                    }
+                    
+                    let json_res: serde_json::Value = response.json().await.map_err(|e| format!("解析响应JSON失败: {}", e))?;
+                    if let Some(error) = json_res.get("error") {
+                        return Err(format!("DeepSeek API 错误: {}", error));
+                    }
+
+                    let content = json_res["choices"][0]["message"]["content"].as_str().unwrap_or("{}");
+                    let parsed: HashMap<String, String> = serde_json::from_str(content).unwrap_or_default();
+                    
+                    let mut chunk_mapped = HashMap::new();
+                    for f in &chunk_owned {
+                        if let Some(analysis) = parsed.get(&f.name) {
+                            chunk_mapped.insert(f.path.clone(), analysis.clone());
+                        }
+                    }
+                    Ok(chunk_mapped)
+                },
+                Err(e) => Err(format!("网络请求异常: {}", e))
+            }
+        });
         
-        file_summaries.push_str(&format!("Name: {}, Path: {}, SizeBytes: {}, Type: {}, Extension: {} {}\n", f.name, f.path, f.size, t, f.extension, sample_contents));
+        tasks.push(task);
     }
 
-    let prompt = format!(
-        "你是一个专业的 Windows 磁盘清理助手。请分析以下文件/文件夹列表。\n\
-        对于每个项目，请严格根据它所在的完整 'Path' (路径) 来判断上下文。如果它是一个文件夹（Type: Directory），我会提供 'Sample Contents' (下级内容抽样)，请你务必结合这些子文件特征来综合推断该文件夹的真实功能与删除风险。\n\
-        【重要安全规则】：\n\
-        凡是路径中包含 'AppData'、'Program Files'、'ProgramData'、'Windows'、'System32'、'SysWOW64'、'Boot'、'Recovery'、'System Volume Information' 等系统或软件核心目录的，无论它叫什么，请务必将其判定为【🔴 危险】或【🟡 极度谨慎】，警告用户其中包含重要系统/软件数据，删除将导致系统崩溃或数据丢失。\n\
-        你必须返回一个 JSON 对象，其中 Key 是我提供的确切 'Name'，Value 是你分析的 Markdown 字符串。\n\
-        在 Markdown 字符串中，你必须严格使用以下模板格式输出（确保有这些粗体字段）：\n\n\
-        ### [判定结果标题，例如：🟢 安全 (建议清理) / 🟡 谨慎 / 🔴 危险]\n\
-        - **路径**: [原样输出完整路径]\n\
-        - **大小**: [将 SizeBytes 转换为可读格式，如 KB/MB/GB]\n\
-        - **作用**: [用中文解释它的作用，如果是文件夹，请结合 Sample Contents 进行深度解读]\n\
-        - **删除后果**: [说明如果删除会导致什么后果]\n\n\
-        待分析的文件列表：\n{}", file_summaries
-    );
-
-    let client = Client::new();
-    let res = client.post("https://api.deepseek.com/chat/completions")
-        .header("Authorization", format!("Bearer {}", api_key))
-        .json(&json!({
-            "model": "deepseek-chat",
-            "messages": [
-                {"role": "user", "content": prompt}
-            ],
-            "response_format": {"type": "json_object"}
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e))?;
-
-    let json_res: serde_json::Value = res.json().await.map_err(|e| format!("解析错误: {}", e))?;
-    let content = json_res["choices"][0]["message"]["content"].as_str().unwrap_or("{}");
-    
-    let parsed: HashMap<String, String> = serde_json::from_str(content).unwrap_or_default();
-    
     let mut path_mapped = HashMap::new();
-    for f in files {
-        if let Some(analysis) = parsed.get(&f.name) {
-            path_mapped.insert(f.path.clone(), analysis.clone());
+    
+    // Wait for all concurrent tasks to finish and collect results
+    for task in tasks {
+        match task.await {
+            Ok(Ok(chunk_result)) => {
+                path_mapped.extend(chunk_result);
+            },
+            Ok(Err(api_err)) => {
+                return Err(api_err); // Fast-fail if any chunk errors out
+            },
+            Err(spawn_err) => {
+                return Err(format!("异步任务执行失败: {}", spawn_err));
+            }
         }
     }
 
