@@ -3,6 +3,13 @@ use walkdir::WalkDir;
 use std::fs;
 use std::env;
 use std::path::Path;
+use lazy_static::lazy_static;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+lazy_static! {
+    static ref DIRECTORY_SIZE_CACHE: Mutex<HashMap<String, u64>> = Mutex::new(HashMap::new());
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FileInfo {
@@ -50,11 +57,47 @@ pub fn scan_large_files(target_dir: &str, min_size_mb: u64) -> Result<ScanResult
     Ok(ScanResult { files, total_size })
 }
 
+pub fn analyze_disk_space_deep(target_dir: &str) -> Result<ScanResult, String> {
+    let mut local_cache: HashMap<String, u64> = HashMap::new();
+    let target_path = Path::new(target_dir);
+    
+    // 递归遍历并累加大小到各个层级的父目录缓存中
+    for entry in WalkDir::new(target_dir).into_iter().filter_map(|e| e.ok()) {
+        if entry.file_type().is_file() {
+            if let Ok(metadata) = entry.metadata() {
+                let size = metadata.len();
+                let mut p = entry.path().parent();
+                
+                while let Some(parent) = p {
+                    let parent_str = parent.to_string_lossy().into_owned();
+                    *local_cache.entry(parent_str.clone()).or_insert(0) += size;
+                    
+                    if parent == target_path {
+                        break;
+                    }
+                    p = parent.parent();
+                }
+            }
+        }
+    }
+    
+    // 更新全局缓存
+    {
+        let mut cache = DIRECTORY_SIZE_CACHE.lock().unwrap();
+        *cache = local_cache;
+    }
+
+    // 缓存建好后，直接利用 `get_directory_size` 秒级返回顶层目录的数据
+    get_directory_size(target_dir)
+}
+
 pub fn get_directory_size(path: &str) -> Result<ScanResult, String> {
     let mut files = Vec::new();
     let mut total_size = 0;
 
     let entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+    
+    let cache = DIRECTORY_SIZE_CACHE.lock().unwrap();
 
     for entry in entries.filter_map(|e| e.ok()) {
         let entry_path = entry.path();
@@ -64,16 +107,11 @@ pub fn get_directory_size(path: &str) -> Result<ScanResult, String> {
         };
 
         let is_dir = metadata.is_dir();
+        let path_str = entry_path.to_string_lossy().into_owned();
         
         let size = if is_dir {
-            // 递归计算子目录总大小
-            WalkDir::new(&entry_path)
-                .into_iter()
-                .filter_map(|e| e.ok())
-                .filter_map(|e| e.metadata().ok())
-                .filter(|m| m.is_file())
-                .map(|m| m.len())
-                .sum()
+            // 直接从哈希表缓存中拿预计算好的全量子树大小，0延迟！
+            *cache.get(&path_str).unwrap_or(&0)
         } else {
             metadata.len()
         };
@@ -83,7 +121,7 @@ pub fn get_directory_size(path: &str) -> Result<ScanResult, String> {
         let ext = entry_path.extension().unwrap_or_default().to_string_lossy().into_owned();
         files.push(FileInfo {
             name: entry.file_name().to_string_lossy().into_owned(),
-            path: entry_path.to_string_lossy().into_owned(),
+            path: path_str,
             size,
             is_dir,
             extension: ext,
@@ -134,6 +172,24 @@ pub fn scan_junk_files() -> Result<ScanResult, String> {
             let win_logs = sys_root_path.join("Logs");
             if win_logs.exists() {
                 scan_configs.push((win_logs, "LogFiles", 3));
+            }
+
+            // 6. 系统错误内存转储文件 (MEMORY.DMP)
+            let memory_dmp = sys_root_path.join("MEMORY.DMP");
+            if memory_dmp.exists() {
+                scan_configs.push((memory_dmp, "LogFiles", 1));
+            }
+
+            // 7. 系统错误小型转储文件 (Minidump)
+            let minidump = sys_root_path.join("Minidump");
+            if minidump.exists() {
+                scan_configs.push((minidump, "LogFiles", 2));
+            }
+
+            // 8. 传递优化文件 (Delivery Optimization)
+            let delivery_opt = sys_root_path.join("ServiceProfiles").join("NetworkService").join("AppData").join("Local").join("Microsoft").join("Windows").join("DeliveryOptimization").join("Cache");
+            if delivery_opt.exists() {
+                scan_configs.push((delivery_opt, "SystemTemp", 4));
             }
         }
 
@@ -189,6 +245,10 @@ pub fn scan_junk_files() -> Result<ScanResult, String> {
             if crash_dumps.exists() { scan_configs.push((crash_dumps, "LogFiles", 2)); }
             let user_wer = local_appdata_path.join("Microsoft").join("Windows").join("WER");
             if user_wer.exists() { scan_configs.push((user_wer, "LogFiles", 4)); }
+
+            // 缩略图缓存 (Windows Explorer)
+            let explorer_cache = local_appdata_path.join("Microsoft").join("Windows").join("Explorer");
+            if explorer_cache.exists() { scan_configs.push((explorer_cache, "UserTemp", 1)); }
         }
 
         // 8. AppData (Roaming) 常用 Electron 软件缓存

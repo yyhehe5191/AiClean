@@ -12,7 +12,11 @@ import {
   FileQuestion,
   ExternalLink,
   ArrowLeft,
-  FolderOpen
+  FolderOpen,
+  Bot,
+  AlertTriangle,
+  Loader2,
+  PieChart
 } from 'lucide-vue-next'
 
 interface FileInfo {
@@ -39,6 +43,8 @@ const totalSize = ref(0)
 const selectedItem = ref<FileInfo | null>(null)
 const aiAnalysisText = ref('')
 const aiLoading = ref(false)
+const isBatchAnalyzing = ref(false)
+const aiAnalysisCache = ref<Record<string, string>>({})
 
 // ECharts 实例和容器
 const chartRef = ref<HTMLDivElement | null>(null)
@@ -54,9 +60,8 @@ const formatBytes = (bytes: number, decimals = 2) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i]
 }
 
-// 载入特定文件夹内容
+// 载入特定文件夹内容 (子目录 O(1) 秒切)
 const loadDirectory = async (path: string) => {
-  status.value = 'scanning'
   selectedItem.value = null
   aiAnalysisText.value = ''
   
@@ -65,6 +70,16 @@ const loadDirectory = async (path: string) => {
     allItems.value = result.files
     totalSize.value = result.total_size
     status.value = 'scanned'
+    
+    // Fetch cached AI analysis from SQLite database
+    try {
+      const cached = await invoke<Record<string, string>>('get_batch_ai_analysis', {
+        paths: result.files.map(f => f.path)
+      })
+      Object.assign(aiAnalysisCache.value, cached)
+    } catch (dbErr) {
+      console.error('Failed to load DB cache', dbErr)
+    }
     
     // 初始化 ECharts
     nextTick(() => {
@@ -77,20 +92,89 @@ const loadDirectory = async (path: string) => {
   }
 }
 
-// 选择并分析文件夹
+// 首次选择并全局深度分析文件夹
 const chooseDirectory = async () => {
   try {
     const dir = await invoke<string>('select_directory')
     if (dir) {
-      selectedDir.value = dir
-      currentPath.value = dir
-      pathHistory.value = []
-      await loadDirectory(dir)
+      await performAnalysis(dir)
     }
   } catch (err) {
     if (err !== 'Operation cancelled') {
       alert('选择文件夹失败: ' + err)
     }
+  }
+}
+
+// 一键扫描默认目录
+const quickScanDefault = async () => {
+  try {
+    const defaultDir = await invoke<string>('get_default_scan_dir')
+    await performAnalysis(defaultDir)
+  } catch (err) {
+    console.error(err)
+  }
+}
+
+const performAnalysis = async (dir: string) => {
+  selectedDir.value = dir
+  currentPath.value = dir
+  pathHistory.value = []
+  
+  status.value = 'scanning'
+  selectedItem.value = null
+  aiAnalysisText.value = ''
+  
+  try {
+    const result = await invoke<ScanResult>('analyze_disk_space_deep', { targetDir: dir })
+    allItems.value = result.files
+    totalSize.value = result.total_size
+    status.value = 'scanned'
+    
+    try {
+      const cached = await invoke<Record<string, string>>('get_batch_ai_analysis', {
+        paths: result.files.map(f => f.path)
+      })
+      Object.assign(aiAnalysisCache.value, cached)
+    } catch (dbErr) {
+      console.error('Failed to load DB cache', dbErr)
+    }
+    
+    nextTick(() => {
+      initChart()
+    })
+  } catch (err) {
+    console.error(err)
+    status.value = 'idle'
+    alert('读取文件夹失败: ' + err)
+  }
+}
+
+// 批量执行 DeepSeek V4 Flash AI 分析
+const batchAnalyze = async () => {
+  if (allItems.value.length === 0) return
+  isBatchAnalyzing.value = true
+  aiAnalysisCache.value = {}
+  selectedItem.value = null
+  aiAnalysisText.value = ''
+  
+  try {
+    const result = await invoke<Record<string, string>>('batch_analyze_with_deepseek', {
+      files: allItems.value
+    })
+    Object.assign(aiAnalysisCache.value, result)
+    
+    // Save to SQLite
+    try {
+      await invoke('save_batch_ai_analysis', { results: result })
+    } catch (saveErr) {
+      console.error('Failed to save to SQLite', saveErr)
+    }
+  } catch (err) {
+    console.error(err)
+    alert('批量 AI 诊断失败: ' + err)
+  } finally {
+    isBatchAnalyzing.value = false
   }
 }
 
@@ -223,58 +307,57 @@ const initChart = () => {
   chartInstance.setOption(option)
 }
 
-// 选中项分析
-const selectItem = async (item: FileInfo) => {
+// 选中项展示缓存的 AI 分析结果
+const selectItem = (item: FileInfo) => {
   selectedItem.value = item
-  aiLoading.value = true
-  aiAnalysisText.value = ''
-  
-  try {
-    const report = await invoke<string>('analyze_with_ai', {
-      name: item.name,
-      path: item.path,
-      size: item.size,
-      isDir: item.is_dir,
-      extension: item.extension
-    })
-    aiAnalysisText.value = report
-  } catch (err) {
-    console.error(err)
-    aiAnalysisText.value = 'AI 诊断失败，请重试。'
-  } finally {
-    aiLoading.value = false
+  if (aiAnalysisCache.value[item.path]) {
+    aiAnalysisText.value = aiAnalysisCache.value[item.path]
+  } else {
+    aiAnalysisText.value = '暂无分析数据，请点击上方“✨ DeepSeek 批量分析”按钮获取当前目录下所有文件的深度诊断。'
   }
 }
 
+const showDeleteModal = ref(false)
+const itemToDelete = ref<FileInfo | null>(null)
+const isDeleting = ref(false)
+
 // 删除项
-const deleteItem = async (item: FileInfo) => {
-  const confirmMsg = item.is_dir 
-    ? `您确定要永久删除文件夹 "${item.name}" 及其所有子文件吗？\n警告：此操作不可恢复！`
-    : `您确定要永久删除文件 "${item.name}" 吗？\n警告：此操作不可恢复！`
-    
-  if (confirm(confirmMsg)) {
-    try {
-      if (item.is_dir) {
-        await invoke('delete_directory', { path: item.path })
-      } else {
-        await invoke('delete_file', { path: item.path })
-      }
-      
-      // 更新列表
-      allItems.value = allItems.value.filter(i => i.path !== item.path)
-      totalSize.value -= item.size
-      
-      // 如果删除的是当前选中的项，清空选中状态
-      if (selectedItem.value?.path === item.path) {
-        selectedItem.value = null
-        aiAnalysisText.value = ''
-      }
-      
-      // 重新生成图表
-      initChart()
-    } catch (err) {
-      alert('删除失败: ' + err)
+const deleteItem = (item: FileInfo) => {
+  itemToDelete.value = item
+  showDeleteModal.value = true
+}
+
+const confirmDelete = async () => {
+  if (!itemToDelete.value) return
+  
+  isDeleting.value = true
+  const item = itemToDelete.value
+  
+  try {
+    if (item.is_dir) {
+      await invoke('delete_directory', { path: item.path })
+    } else {
+      await invoke('delete_file', { path: item.path })
     }
+    
+    // 更新列表
+    allItems.value = allItems.value.filter(i => i.path !== item.path)
+    totalSize.value -= item.size
+    
+    // 如果删除的是当前选中的项，清空选中状态
+    if (selectedItem.value?.path === item.path) {
+      selectedItem.value = null
+      aiAnalysisText.value = ''
+    }
+    
+    // 重新生成图表
+    initChart()
+    showDeleteModal.value = false
+  } catch (err) {
+    alert('删除失败: ' + err)
+  } finally {
+    isDeleting.value = false
+    itemToDelete.value = null
   }
 }
 
@@ -294,8 +377,13 @@ const handleResize = () => {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('resize', handleResize)
+  try {
+    selectedDir.value = await invoke<string>('get_default_scan_dir')
+  } catch (e) {
+    console.error('Failed to get default dir:', e)
+  }
 })
 
 onUnmounted(() => {
@@ -334,31 +422,44 @@ const formattedReport = computed(() => {
         <h2 class="text-2xl font-bold text-gray-800">磁盘空间分析</h2>
         <p class="text-gray-500 mt-1">深度扫描文件夹大小占比，图表化直观呈现空间占用情况</p>
       </div>
-      <button 
-        @click="chooseDirectory"
-        class="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all shadow-md flex items-center space-x-2"
-      >
-        <FolderSearch class="w-4 h-4" />
-        <span>选择文件夹分析</span>
-      </button>
+      <div class="flex items-center space-x-3">
+        <!-- 选择特定文件夹 -->
+        <button 
+          @click="chooseDirectory"
+          class="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all shadow-md flex items-center space-x-2"
+        >
+          <FolderSearch class="w-4 h-4" />
+          <span>选择文件夹分析</span>
+        </button>
+      </div>
     </header>
 
     <!-- 1. 初始状态 (Idle) -->
     <div v-if="status === 'idle'" class="flex-1 fluent-panel p-8 flex flex-col items-center justify-center text-center">
-      <div class="w-28 h-28 rounded-2xl bg-blue-50/50 border border-blue-100 flex items-center justify-center mb-6 shadow-sm">
-        <FolderSearch class="w-14 h-14 text-primary" />
+      <div class="w-32 h-32 rounded-full bg-purple-50/80 border border-purple-100 flex items-center justify-center mb-8 shadow-md relative animate-pulse">
+        <PieChart class="w-16 h-16 text-purple-600" />
+        <div class="absolute -inset-1 rounded-full border border-purple-500/20 animate-ping"></div>
       </div>
-      <h3 class="text-xl font-semibold text-gray-700 mb-2">尚未选择分析路径</h3>
-      <p class="text-gray-500 mb-8 max-w-sm">点击右上角按钮选择您想要扫描的本地驱动器或特定文件夹，我们将为您进行大小汇总及可视化饼图生成。</p>
+      <h3 class="text-2xl font-bold text-gray-800 mb-4 tracking-tight">准备好磁盘分析了吗？</h3>
+      <p class="text-gray-500 mb-10 max-w-md text-sm leading-relaxed">
+        点击下方按钮，我们将为您深度扫描当前用户目录，<br/>自动汇总空间占用情况并生成可视化饼图。
+      </p>
+      
+      <button 
+        @click="quickScanDefault"
+        class="bg-purple-600 hover:bg-purple-700 text-white px-10 py-3.5 rounded-full text-base font-medium transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 flex items-center space-x-2"
+      >
+        <span>一键分析</span>
+      </button>
     </div>
 
     <!-- 2. 扫描中 (Scanning) -->
     <div v-else-if="status === 'scanning'" class="flex-1 fluent-panel p-8 flex flex-col items-center justify-center text-center">
       <div class="w-20 h-20 rounded-full border-4 border-primary/20 border-t-primary flex items-center justify-center mb-6 animate-spin">
-        <RefreshCw class="w-6 h-6 text-primary" />
+        <RefreshCw class="w-6 h-6 text-primary animate-reverse-spin" />
       </div>
-      <h3 class="text-lg font-semibold text-gray-700 mb-2">正在深度计算目录空间...</h3>
-      <p class="text-gray-500 max-w-xs text-sm">正在检索文件和文件夹元数据，计算并汇总大小。这通常需要几秒钟。</p>
+      <h3 class="text-xl font-semibold text-gray-700 mb-2">正在深度建构全盘目录树...</h3>
+      <p class="text-gray-500 max-w-sm text-sm">正在检索底层文件元数据并建立全局哈希缓存。<br/>这可能需要几秒钟，以为您带来后续毫秒级的秒开下钻体验。</p>
     </div>
 
     <!-- 3. 分析结果 (Scanned) -->
@@ -377,43 +478,56 @@ const formattedReport = computed(() => {
         <!-- 目录列表区域 -->
         <div class="fluent-panel flex-1 flex flex-col min-h-0 overflow-hidden">
           <!-- 当前所在路径栏/面包屑 -->
-          <div class="flex items-center space-x-2 bg-gray-50/70 border-b border-gray-100 px-5 py-2.5 flex-shrink-0 select-none">
-            <button 
-              @click="goBack" 
-              :disabled="pathHistory.length === 0"
-              :class="[
-                'p-1.5 rounded-lg transition-all',
-                pathHistory.length > 0 
-                  ? 'hover:bg-gray-200/80 text-gray-700 cursor-pointer' 
-                  : 'text-gray-300 cursor-not-allowed'
-              ]"
-              title="返回上一级"
-            >
-              <ArrowLeft class="w-4 h-4" />
-            </button>
-            <span class="text-xs font-bold text-gray-400 flex-shrink-0 uppercase tracking-wider">当前位置:</span>
-            <div class="flex items-center space-x-1 text-xs text-gray-600 overflow-hidden truncate">
-              <template v-for="(seg, idx) in pathSegments" :key="idx">
-                <span v-if="idx > 0" class="text-gray-300 font-medium select-none">></span>
-                <button 
-                  @click="navigateToSegment(idx)"
-                  class="hover:text-primary transition-colors font-semibold truncate hover:underline"
-                  :class="idx === pathSegments.length - 1 ? 'text-gray-800 font-bold' : 'text-gray-500'"
-                  :title="currentPath"
-                >
-                  {{ seg }}
-                </button>
-              </template>
+          <div class="flex items-center justify-between bg-gray-50/70 border-b border-gray-100 px-5 py-2.5 flex-shrink-0 select-none">
+            <div class="flex items-center space-x-2">
+              <button 
+                @click="goBack" 
+                :disabled="pathHistory.length === 0"
+                :class="[
+                  'p-1.5 rounded-lg transition-all',
+                  pathHistory.length > 0 
+                    ? 'hover:bg-gray-200/80 text-gray-700 cursor-pointer' 
+                    : 'text-gray-300 cursor-not-allowed'
+                ]"
+                title="返回上一级"
+              >
+                <ArrowLeft class="w-4 h-4" />
+              </button>
+              <span class="text-xs font-bold text-gray-400 flex-shrink-0 uppercase tracking-wider">当前位置:</span>
+              <div class="flex items-center space-x-1 text-xs text-gray-600 overflow-hidden truncate">
+                <template v-for="(seg, idx) in pathSegments" :key="idx">
+                  <span v-if="idx > 0" class="text-gray-300 font-medium select-none">></span>
+                  <button 
+                    @click="navigateToSegment(idx)"
+                    class="hover:text-primary transition-colors font-semibold truncate hover:underline"
+                    :class="idx === pathSegments.length - 1 ? 'text-gray-800 font-bold' : 'text-gray-500'"
+                    :title="currentPath"
+                  >
+                    {{ seg }}
+                  </button>
+                </template>
+              </div>
             </div>
+
+            <!-- DeepSeek AI 分析按钮 -->
+            <button 
+              @click="batchAnalyze"
+              :disabled="isBatchAnalyzing || allItems.length === 0"
+              class="ml-4 flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm border border-indigo-100"
+            >
+              <RefreshCw v-if="isBatchAnalyzing" class="w-3.5 h-3.5 animate-spin" />
+              <Bot v-else class="w-3.5 h-3.5" />
+              <span>{{ isBatchAnalyzing ? '正在批量请求云端...' : 'AI批量分析' }}</span>
+            </button>
           </div>
 
           <!-- 表格头部 -->
           <div class="bg-gray-50/50 border-b border-gray-100 px-5 py-3 flex text-xs font-semibold text-gray-500 flex-shrink-0 uppercase tracking-wider">
-            <div class="flex-1">名称</div>
-            <div class="w-24 text-right">大小</div>
-            <div class="w-36 text-center">占比 %</div>
-            <div class="w-24 text-right">属性</div>
-            <div class="w-36 text-right">快捷操作</div>
+            <div class="flex-1 min-w-0 mr-4">名称</div>
+            <div class="w-24 text-right flex-shrink-0">大小</div>
+            <div class="w-36 text-center flex-shrink-0">占比 %</div>
+            <div class="w-24 text-right flex-shrink-0">属性</div>
+            <div class="w-40 text-right flex-shrink-0">快捷操作</div>
           </div>
           
           <!-- 数据行列表 -->
@@ -421,8 +535,8 @@ const formattedReport = computed(() => {
             <div 
               v-for="item in allItems" 
               :key="item.path" 
-              @click="selectItem(item)"
-              @dblclick="handleDblClick(item)"
+              @click="item.is_dir ? drillDown(item) : null"
+              @dblclick="item.is_dir ? drillDown(item) : null"
               :class="[
                 'px-5 py-3 flex items-center text-sm transition-all duration-150 cursor-pointer select-none',
                 selectedItem?.path === item.path 
@@ -437,7 +551,6 @@ const formattedReport = computed(() => {
                   :class="['w-4 h-4 flex-shrink-0', item.is_dir ? 'text-blue-500' : 'text-gray-400']" 
                 />
                 <span 
-                  @click.stop="item.is_dir ? drillDown(item) : selectItem(item)"
                   class="font-medium truncate"
                   :class="item.is_dir ? 'text-blue-600 hover:underline cursor-pointer' : 'text-gray-700'"
                   :title="item.name"
@@ -447,7 +560,7 @@ const formattedReport = computed(() => {
               </div>
 
               <!-- 大小 -->
-              <div class="w-24 text-right font-semibold text-gray-600 text-xs">
+              <div class="w-24 text-right font-semibold text-gray-600 text-xs flex-shrink-0">
                 {{ formatBytes(item.size) }}
               </div>
 
@@ -465,7 +578,7 @@ const formattedReport = computed(() => {
               </div>
 
               <!-- 属性 -->
-              <div class="w-24 text-right text-xs">
+              <div class="w-24 text-right text-xs flex-shrink-0">
                 <span 
                   :class="[
                     'px-2 py-0.5 rounded-full text-[10px] font-medium border',
@@ -479,15 +592,24 @@ const formattedReport = computed(() => {
               </div>
 
               <!-- 操作 -->
-              <div class="w-36 text-right flex justify-end space-x-2 flex-shrink-0">
+              <div class="w-40 text-right flex justify-end space-x-2 flex-shrink-0">
                 <button 
+                  v-if="aiAnalysisCache[item.path]"
+                  @click.stop="selectItem(item)"
+                  class="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg transition-colors shadow-sm border border-indigo-100"
+                  title="查看云端 AI 分析结果"
+                >
+                  <Sparkles class="w-4 h-4" />
+                </button>
+
+                <!-- <button 
                   v-if="item.is_dir"
                   @click.stop="drillDown(item)"
                   class="p-1.5 hover:bg-blue-50 text-blue-500 hover:text-blue-700 rounded-lg transition-colors"
                   title="进入文件夹"
                 >
                   <FolderOpen class="w-4 h-4" />
-                </button>
+                </button> -->
                 <button 
                   @click.stop="locateInExplorer(item.path)"
                   class="p-1.5 hover:bg-gray-100 text-gray-400 hover:text-gray-700 rounded-lg transition-colors"
@@ -496,6 +618,7 @@ const formattedReport = computed(() => {
                   <ExternalLink class="w-4 h-4" />
                 </button>
                 <button 
+                  v-if="!item.is_dir"
                   @click.stop="deleteItem(item)"
                   class="p-1.5 hover:bg-red-50 text-red-400 hover:text-red-600 rounded-lg transition-colors"
                   title="删除"
@@ -595,6 +718,33 @@ const formattedReport = computed(() => {
       </div>
 
     </div>
+
+    <!-- 删除确认弹窗 -->
+    <div v-if="showDeleteModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm transition-opacity">
+      <div class="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all border border-gray-100">
+        <div class="p-6">
+          <div class="flex items-center justify-center w-14 h-14 mx-auto bg-red-50 rounded-full mb-5">
+            <AlertTriangle class="w-7 h-7 text-red-500" />
+          </div>
+          <h3 class="text-lg font-bold text-center text-gray-900 mb-2">确认永久删除？</h3>
+          <p class="text-sm text-center text-gray-500 mb-6">
+            您确定要彻底清理 {{ itemToDelete?.is_dir ? '文件夹' : '文件' }} <br/>
+            <span class="font-bold text-gray-800">{{ itemToDelete?.name }}</span> 吗？<br/><br/>
+            <span class="text-red-500 font-medium px-3 py-1 bg-red-50 rounded text-xs">警告：此操作不可恢复，将释放 {{ formatBytes(itemToDelete?.size || 0) }} 空间</span>
+          </p>
+          <div class="flex space-x-3">
+            <button @click="showDeleteModal = false" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold transition-colors disabled:opacity-50">
+              取消
+            </button>
+            <button @click="confirmDelete" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-all shadow-sm shadow-red-200 flex justify-center items-center disabled:opacity-50">
+              <Loader2 v-if="isDeleting" class="w-4 h-4 animate-spin mr-1.5" />
+              <span>{{ isDeleting ? '清理中...' : '确定删除' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
   </div>
 </template>
 

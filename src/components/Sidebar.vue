@@ -20,10 +20,8 @@ const navigateTo = (path: string) => {
 <template>
   <div class="w-64 h-full bg-white/40 backdrop-blur-md border-r border-white/50 flex flex-col pt-8 pb-4">
     <div class="px-6 mb-8 flex items-center space-x-3">
-      <div class="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shadow-md">
-        <span class="text-white font-bold text-xl">A</span>
-      </div>
-      <h1 class="text-xl font-bold text-gray-800 tracking-tight">AI Clean Master</h1>
+     
+      <h1 class="text-xl font-bold text-gray-800 tracking-tight">Any Clean Master</h1>
     </div>
     
     <nav class="flex-1 px-4 space-y-2">

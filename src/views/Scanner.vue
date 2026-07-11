@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { 
   Search, 
@@ -9,7 +9,11 @@ import {
   Trash2, 
   ExternalLink, 
   X, 
-  FileText
+  FileText,
+  Bot,
+  AlertTriangle,
+  Loader2,
+  FileSearch
 } from 'lucide-vue-next'
 
 interface FileInfo {
@@ -34,10 +38,19 @@ const files = ref<FileInfo[]>([])
 const totalSize = ref(0)
 const selectedPaths = ref<Set<string>>(new Set())
 
-// AI 诊断模态框状态
+// AI 云端分析状态
+const isBatchAnalyzing = ref(false)
+const aiAnalysisCache = ref<Record<string, string>>({})
+
+// AI 报告详情弹窗
 const showAiModal = ref(false)
-const aiLoading = ref(false)
-const diagnosticReports = ref<{ name: string; safety: string; content: string }[]>([])
+const selectedReport = ref('')
+const selectedReportName = ref('')
+
+// 删除确认弹窗
+const showDeleteModal = ref(false)
+const fileToDelete = ref<FileInfo | null>(null)
+const isDeleting = ref(false)
 
 // 字节格式化
 const formatBytes = (bytes: number, decimals = 2) => {
@@ -63,6 +76,25 @@ const chooseDirectory = async () => {
   }
 }
 
+// 一键扫描默认目录
+const quickScanDefault = async () => {
+  try {
+    const defaultDir = await invoke<string>('get_default_scan_dir')
+    selectedDir.value = defaultDir
+    await startScan()
+  } catch (err) {
+    console.error(err)
+  }
+}
+
+onMounted(async () => {
+  try {
+    selectedDir.value = await invoke<string>('get_default_scan_dir')
+  } catch (e) {
+    console.error('Failed to get default dir:', e)
+  }
+})
+
 // 开始扫描
 const startScan = async () => {
   if (!selectedDir.value) {
@@ -74,6 +106,7 @@ const startScan = async () => {
   files.value = []
   totalSize.value = 0
   selectedPaths.value.clear()
+  aiAnalysisCache.value = {}
   
   try {
     const result = await invoke<ScanResult>('scan_large_files', {
@@ -83,6 +116,16 @@ const startScan = async () => {
     files.value = result.files
     totalSize.value = result.total_size
     status.value = 'scanned'
+
+    // 加载 SQLite 中的历史 AI 分析缓存
+    try {
+      const cached = await invoke<Record<string, string>>('get_batch_ai_analysis', {
+        paths: result.files.map(f => f.path)
+      })
+      Object.assign(aiAnalysisCache.value, cached)
+    } catch (dbErr) {
+      console.error('Failed to load DB cache', dbErr)
+    }
   } catch (err) {
     console.error(err)
     status.value = 'idle'
@@ -126,96 +169,71 @@ const locateInExplorer = async (path: string) => {
   }
 }
 
-// 删除单个大文件
-const deleteSingleFile = async (file: FileInfo) => {
-  if (confirm(`警告：您确定要永久删除大文件 "${file.name}" 吗？此操作不可逆！`)) {
-    try {
-      await invoke('delete_file', { path: file.path })
-      files.value = files.value.filter(f => f.path !== file.path)
-      totalSize.value -= file.size
-      selectedPaths.value.delete(file.path)
-    } catch (err) {
-      alert('删除失败: ' + err)
-    }
+// 删除确认
+const deleteSingleFile = (file: FileInfo) => {
+  fileToDelete.value = file
+  showDeleteModal.value = true
+}
+
+const confirmDelete = async () => {
+  if (!fileToDelete.value) return
+  isDeleting.value = true
+  const file = fileToDelete.value
+  try {
+    await invoke('delete_file', { path: file.path })
+    await invoke('delete_cache_entry', { path: file.path }).catch(() => {})
+    files.value = files.value.filter(f => f.path !== file.path)
+    totalSize.value -= file.size
+    selectedPaths.value.delete(file.path)
+    delete aiAnalysisCache.value[file.path]
+    showDeleteModal.value = false
+  } catch (err) {
+    alert('删除失败: ' + err)
+  } finally {
+    isDeleting.value = false
+    fileToDelete.value = null
   }
 }
 
-// 批量 AI 诊断
-const startBatchAiDiagnosis = async () => {
-  if (selectedPaths.value.size === 0) return
-  
-  diagnosticReports.value = []
-  showAiModal.value = true
-  aiLoading.value = true
-  
-  const selectedFiles = files.value.filter(f => selectedPaths.value.has(f.path))
-  
+// ✨ 云端 DeepSeek 批量分析
+const batchAnalyze = async () => {
+  if (files.value.length === 0) return
+  isBatchAnalyzing.value = true
   try {
-    for (const file of selectedFiles) {
-      const report = await invoke<string>('analyze_with_ai', {
-        name: file.name,
-        path: file.path,
-        size: file.size,
-        isDir: file.is_dir,
-        extension: file.extension
-      })
-      
-      // 提取安全度
-      let safety = '🟡 谨慎'
-      if (report.includes('🟢 安全')) {
-        safety = '🟢 安全'
-      } else if (report.includes('⚠️ 危险')) {
-        safety = '⚠️ 危险'
-      }
-      
-      diagnosticReports.value.push({
-        name: file.name,
-        safety,
-        content: report
-      })
-    }
+    const result = await invoke<Record<string, string>>('batch_analyze_with_deepseek', {
+      files: files.value
+    })
+    Object.assign(aiAnalysisCache.value, result)
+    await invoke('save_batch_ai_analysis', { results: result }).catch(e => console.error('DB save failed:', e))
   } catch (err) {
     console.error(err)
-    alert('AI 诊断失败: ' + err)
+    alert('AI 批量分析失败: ' + err)
   } finally {
-    aiLoading.value = false
+    isBatchAnalyzing.value = false
   }
 }
 
-// 单个 AI 诊断
-const startSingleAiDiagnosis = async (file: FileInfo) => {
-  diagnosticReports.value = []
+// 查看单个 AI 报告详情
+const viewAiReport = (file: FileInfo) => {
+  selectedReport.value = aiAnalysisCache.value[file.path] || ''
+  selectedReportName.value = file.name
   showAiModal.value = true
-  aiLoading.value = true
-  
-  try {
-    const report = await invoke<string>('analyze_with_ai', {
-      name: file.name,
-      path: file.path,
-      size: file.size,
-      isDir: file.is_dir,
-      extension: file.extension
-    })
-    
-    let safety = '🟡 谨慎'
-    if (report.includes('🟢 安全')) {
-      safety = '🟢 安全'
-    } else if (report.includes('⚠️ 危险')) {
-      safety = '⚠️ 危险'
-    }
-    
-    diagnosticReports.value.push({
-      name: file.name,
-      safety,
-      content: report
-    })
-  } catch (err) {
-    console.error(err)
-    alert('AI 诊断失败: ' + err)
-  } finally {
-    aiLoading.value = false
-  }
 }
+
+// 将 Markdown 解析为渲染块
+const formattedReport = computed(() => {
+  if (!selectedReport.value) return []
+  return selectedReport.value.split('\n').map(line => {
+    if (line.startsWith('### ')) return { type: 'h3', text: line.replace('### ', '') }
+    if (line.startsWith('- **')) {
+      const parts = line.replace('- **', '').split('**: ')
+      return { type: 'kv', key: parts[0] || '', val: (parts[1] || '').replace(/`/g, '') }
+    }
+    if (line.startsWith('#### ')) return { type: 'h4', text: line.replace('#### ', '') }
+    if (/^[🟢🟡🟠🔴⚠️]/.test(line)) return { type: 'alert', text: line }
+    return { type: 'p', text: line.replace(/\*\*/g, '') }
+  })
+})
 </script>
 
 <template>
@@ -223,7 +241,7 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
     <header class="flex justify-between items-center flex-shrink-0">
       <div>
         <h2 class="text-2xl font-bold text-gray-800">大文件扫描</h2>
-        <p class="text-gray-500 mt-1">全盘或目录搜索超过指定大小的文件，支持批量 AI 风险诊断</p>
+        <p class="text-gray-500 mt-1">全盘或目录搜索超过指定大小的文件，支持 DeepSeek 云端 AI 批量风险诊断</p>
       </div>
     </header>
     
@@ -237,6 +255,16 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
         <FolderOpen class="w-4 h-4 text-gray-500" />
         <span class="truncate max-w-[200px]">{{ selectedDir ? selectedDir : '选择扫描路径' }}</span>
       </button>
+
+      <!-- 一键扫描默认目录 -->
+      <!-- <button 
+        @click="quickScanDefault"
+        class="bg-blue-50 hover:bg-blue-100 text-blue-600 px-4 py-2 border border-blue-100 rounded-xl text-sm font-semibold transition-all shadow-sm flex items-center space-x-2"
+        title="一键扫描当前用户主目录"
+      >
+        <Sparkles class="w-4 h-4" />
+        <span>一键扫描</span>
+      </button> -->
 
       <!-- 阈值 -->
       <div class="flex items-center space-x-2">
@@ -269,29 +297,35 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
       
       <div class="flex-1"></div>
       
-      <!-- 批量 AI 诊断 -->
+      <!-- ✨ DeepSeek AI 批量分析按鈕 -->
       <button 
-        @click="startBatchAiDiagnosis"
-        :disabled="selectedPaths.size === 0"
-        :class="[
-          'px-4 py-2.5 rounded-xl text-sm font-medium transition-all flex items-center space-x-2 shadow-md',
-          selectedPaths.size > 0 
-            ? 'bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-600 hover:to-indigo-600 text-white hover:shadow-lg' 
-            : 'bg-gray-100 text-gray-400 cursor-not-allowed shadow-none'
-        ]"
+        @click="batchAnalyze"
+        :disabled="isBatchAnalyzing || files.length === 0"
+        class="ml-4 flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm border border-indigo-100"
       >
-        <Sparkles class="w-4 h-4" />
-        <span>批量 AI 诊断 ({{ selectedPaths.size }})</span>
+        <RefreshCw v-if="isBatchAnalyzing" class="w-3.5 h-3.5 animate-spin" />
+        <Bot v-else class="w-3.5 h-3.5" />
+        <span>{{ isBatchAnalyzing ? '正在批量请求云端...' : 'AI批量分析' }}</span>
       </button>
     </div>
     
     <!-- 1. 初始状态 (Idle) -->
     <div v-if="status === 'idle'" class="flex-1 fluent-panel p-8 flex flex-col items-center justify-center text-center">
-      <div class="w-28 h-28 rounded-2xl bg-blue-50/50 border border-blue-100 flex items-center justify-center mb-6 shadow-sm">
-        <FileText class="w-14 h-14 text-primary" />
+      <div class="w-32 h-32 rounded-full bg-emerald-50/80 border border-emerald-100 flex items-center justify-center mb-8 shadow-md relative animate-pulse">
+        <FileSearch class="w-16 h-16 text-emerald-600" />
+        <div class="absolute -inset-1 rounded-full border border-emerald-500/30 animate-ping"></div>
       </div>
-      <h3 class="text-xl font-semibold text-gray-700 mb-2">准备检索大文件</h3>
-      <p class="text-gray-500 mb-8 max-w-sm">请在上方选择您想要扫描的路径和大小阈值，快速锁定隐藏在系统深处的大文件及系统垃圾。</p>
+      <h3 class="text-2xl font-bold text-gray-800 mb-4 tracking-tight">准备好大文件扫描了吗？</h3>
+      <p class="text-gray-500 mb-10 max-w-md text-sm leading-relaxed">
+        点击下方按钮，我们将为您深度扫描当前用户目录，<br/>快速锁定隐藏在系统深处的大文件及系统垃圾。
+      </p>
+
+      <button 
+        @click="quickScanDefault"
+        class="bg-emerald-600 hover:bg-emerald-700 text-white px-10 py-3.5 rounded-full text-base font-medium transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 flex items-center space-x-2"
+      >
+        <span>一键极速扫描</span>
+      </button>
     </div>
 
     <!-- 2. 扫描中 (Scanning) -->
@@ -316,10 +350,10 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
             class="w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary/20 accent-primary"
           />
         </div>
-        <div class="flex-1">文件名</div>
-        <div class="w-32 text-right">大小</div>
-        <div class="w-32 text-right">文件扩展名</div>
-        <div class="w-48 text-right">快捷操作</div>
+        <div class="flex-1 min-w-0 mr-4">文件名</div>
+        <div class="w-32 text-right flex-shrink-0">大小</div>
+        <div class="w-32 text-right flex-shrink-0">文件扩展名</div>
+        <div class="w-48 text-right flex-shrink-0">快捷操作</div>
       </div>
       
       <!-- 列表数据 -->
@@ -360,13 +394,14 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
 
           <!-- 操作 -->
           <div class="w-48 text-right flex justify-end space-x-2 flex-shrink-0">
+            <!-- AI 徽章：仅分析完成后显示 -->
             <button 
-              @click="startSingleAiDiagnosis(file)"
-              class="px-2.5 py-1.5 hover:bg-purple-50 text-purple-600 hover:text-purple-700 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-colors"
-              title="AI 诊断"
+              v-if="aiAnalysisCache[file.path]"
+              @click="viewAiReport(file)"
+              class="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-lg transition-colors shadow-sm border border-indigo-100"
+              title="查看云端 AI 分析结果"
             >
-              <Sparkles class="w-3.5 h-3.5" />
-              <span>AI 诊断</span>
+              <Sparkles class="w-4 h-4" />
             </button>
             <button 
               @click="locateInExplorer(file.path)"
@@ -402,7 +437,7 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
       </div>
     </div>
 
-    <!-- AI 诊断浮层模态框 (Modal) -->
+    <!-- AI 报告详情弹窗 -->
     <div 
       v-if="showAiModal" 
       class="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40 backdrop-blur-sm"
@@ -410,74 +445,81 @@ const startSingleAiDiagnosis = async (file: FileInfo) => {
       <div class="bg-white rounded-2xl w-full max-w-2xl h-[80vh] flex flex-col shadow-2xl overflow-hidden border border-gray-100">
         <!-- 模态框头部 -->
         <div class="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50/80">
-          <div class="flex items-center space-x-2">
-            <Sparkles class="w-5 h-5 text-purple-600 animate-pulse" />
-            <h3 class="font-bold text-gray-800 text-base">AI 智能空间优化诊断</h3>
+          <div class="flex items-center space-x-2 min-w-0">
+            <Sparkles class="w-5 h-5 text-indigo-500 animate-pulse flex-shrink-0" />
+            <h3 class="font-bold text-gray-800 text-base truncate" :title="selectedReportName">{{ selectedReportName }}</h3>
           </div>
           <button 
             @click="showAiModal = false"
-            class="p-1.5 hover:bg-gray-200 text-gray-400 hover:text-gray-600 rounded-full transition-colors"
+            class="p-1.5 hover:bg-gray-200 text-gray-400 hover:text-gray-600 rounded-full transition-colors flex-shrink-0 ml-4"
           >
             <X class="w-4 h-4" />
           </button>
         </div>
 
-        <!-- 模态框内容区 -->
-        <div class="flex-1 overflow-y-auto p-6 space-y-6">
-          <div v-if="aiLoading" class="h-full flex flex-col items-center justify-center text-center py-12">
-            <RefreshCw class="w-10 h-10 text-purple-500 animate-spin mb-4" />
-            <p class="text-sm text-gray-500">AI 正在快速分析选中大文件的属性、关联性并进行安全评测，请稍候...</p>
-          </div>
-          
-          <div v-else class="space-y-6">
+        <!-- 报告内容 -->
+        <div class="flex-1 overflow-y-auto p-6 space-y-1.5">
+          <template v-for="(block, idx) in formattedReport" :key="idx">
             <div 
-              v-for="(report, idx) in diagnosticReports" 
-              :key="idx" 
-              class="border border-gray-100 rounded-xl p-4 bg-gray-50/30 shadow-sm relative overflow-hidden"
+              v-if="block.type === 'h3'"
+              :class="[
+                'p-2.5 rounded-lg border font-semibold flex items-center space-x-2 text-sm my-2',
+                block.text.includes('安全') 
+                  ? 'bg-green-50 text-green-700 border-green-200/60' 
+                  : block.text.includes('危险') || block.text.includes('极度')
+                    ? 'bg-red-50 text-red-700 border-red-200/60' 
+                    : block.text.includes('高风险') || block.text.includes('🟠')
+                      ? 'bg-orange-50 text-orange-700 border-orange-200/60'
+                      : 'bg-yellow-50 text-yellow-700 border-yellow-200/60'
+              ]"
             >
-              <div 
-                :class="[
-                  'absolute top-0 left-0 right-0 h-1',
-                  report.safety.includes('安全') 
-                    ? 'bg-green-500' 
-                    : report.safety.includes('危险') 
-                      ? 'bg-red-500' 
-                      : 'bg-yellow-500'
-                ]"
-              ></div>
-              
-              <div class="flex items-center justify-between mb-3 text-xs font-semibold">
-                <span class="text-gray-700 truncate max-w-[70%] font-bold">{{ report.name }}</span>
-                <span 
-                  :class="[
-                    'px-2 py-0.5 rounded-full border text-[10px]',
-                    report.safety.includes('安全') 
-                      ? 'bg-green-50 text-green-700 border-green-200/50' 
-                      : report.safety.includes('危险') 
-                        ? 'bg-red-50 text-red-700 border-red-200/50' 
-                        : 'bg-yellow-50 text-yellow-700 border-yellow-200/50'
-                  ]"
-                >
-                  {{ report.safety }}
-                </span>
-              </div>
-              
-              <!-- 简单的分析文本展示 -->
-              <div class="text-xs text-gray-600 space-y-2 leading-relaxed whitespace-pre-line">
-                {{ report.content.substring(report.content.indexOf('#### 建议说明:')) }}
-              </div>
+              <span>{{ block.text }}</span>
             </div>
-          </div>
+            <div v-else-if="block.type === 'h4'" class="font-semibold text-gray-800 mt-3 mb-1 text-xs">
+              {{ block.text }}
+            </div>
+            <div v-else-if="block.type === 'kv'" class="flex flex-col bg-gray-50/50 p-2 rounded border border-gray-100/60 text-xs mb-1.5">
+              <span class="text-gray-400 font-medium">{{ block.key }}</span>
+              <span class="text-gray-700 font-semibold break-all select-all mt-0.5">{{ block.val }}</span>
+            </div>
+            <p v-else-if="block.text" class="text-gray-600 text-xs leading-normal">{{ block.text }}</p>
+          </template>
         </div>
 
         <!-- 模态框底部 -->
-        <div class="px-6 py-4 border-t border-gray-100 flex justify-end space-x-3 bg-gray-50/80">
+        <div class="px-6 py-4 border-t border-gray-100 flex justify-end bg-gray-50/80">
           <button 
             @click="showAiModal = false"
             class="bg-primary hover:bg-primary-hover text-white px-5 py-2 rounded-xl text-xs font-semibold transition-colors shadow-sm"
           >
             我已知晓
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 删除确认弹窗 -->
+    <div v-if="showDeleteModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+      <div class="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden border border-gray-100">
+        <div class="p-6">
+          <div class="flex items-center justify-center w-14 h-14 mx-auto bg-red-50 rounded-full mb-5">
+            <AlertTriangle class="w-7 h-7 text-red-500" />
+          </div>
+          <h3 class="text-lg font-bold text-center text-gray-900 mb-2">确认永久删除？</h3>
+          <p class="text-sm text-center text-gray-500 mb-6">
+            您确定要彻底清理大文件 <br/>
+            <span class="font-bold text-gray-800">{{ fileToDelete?.name }}</span> 吗？<br/><br/>
+            <span class="text-red-500 font-medium px-3 py-1 bg-red-50 rounded text-xs">警告：此操作不可恢复，将释放 {{ formatBytes(fileToDelete?.size || 0) }} 空间</span>
+          </p>
+          <div class="flex space-x-3">
+            <button @click="showDeleteModal = false" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold transition-colors disabled:opacity-50">
+              取消
+            </button>
+            <button @click="confirmDelete" :disabled="isDeleting" class="flex-1 px-4 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-all shadow-sm shadow-red-200 flex justify-center items-center disabled:opacity-50">
+              <Loader2 v-if="isDeleting" class="w-4 h-4 animate-spin mr-1.5" />
+              <span>{{ isDeleting ? '清理中...' : '确定删除' }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

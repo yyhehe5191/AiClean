@@ -13,7 +13,9 @@ import Sidebar from './components/Sidebar.vue'
     <main class="flex-1 p-8 overflow-y-auto relative z-10">
       <router-view v-slot="{ Component }">
         <transition name="fade" mode="out-in">
-          <component :is="Component" />
+          <keep-alive>
+            <component :is="Component" />
+          </keep-alive>
         </transition>
       </router-view>
     </main>

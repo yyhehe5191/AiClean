@@ -1,4 +1,5 @@
 mod scanner;
+mod db;
 
 #[tauri::command]
 async fn scan_junk_files() -> Result<scanner::ScanResult, String> {
@@ -8,6 +9,11 @@ async fn scan_junk_files() -> Result<scanner::ScanResult, String> {
 #[tauri::command]
 async fn get_directory_size(path: String) -> Result<scanner::ScanResult, String> {
     scanner::get_directory_size(&path)
+}
+
+#[tauri::command]
+async fn analyze_disk_space_deep(target_dir: String) -> Result<scanner::ScanResult, String> {
+    scanner::analyze_disk_space_deep(&target_dir)
 }
 
 #[tauri::command]
@@ -26,11 +32,13 @@ fn select_directory() -> Result<String, String> {
 
 #[tauri::command]
 async fn delete_file(path: String) -> Result<(), String> {
+    let _ = db::delete_cache(&path);
     std::fs::remove_file(&path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn delete_directory(path: String) -> Result<(), String> {
+    let _ = db::delete_cache_prefix(&path);
     std::fs::remove_dir_all(&path).map_err(|e| e.to_string())
 }
 
@@ -82,71 +90,283 @@ async fn reveal_in_explorer(path: String) -> Result<(), String> {
     }
 }
 
+
+#[derive(PartialEq)]
+enum RiskLevel {
+    Critical,  // 系统崩溃级
+    High,      // 软件损坏级
+    Caution,   // 谨慎处理（用户数据）
+    Safe,      // 安全清理
+}
+
+fn assess_risk(path: &str, extension: &str, is_dir: bool) -> RiskLevel {
+    let path_lower = path.to_lowercase();
+    let ext_lower = extension.to_lowercase();
+
+    // 级别一：系统崩溃级 - 操作系统核心组件
+    let is_critical_ext = matches!(ext_lower.as_str(), "sys" | "dll" | "drv" | "mun");
+    let is_critical_path = path_lower.contains("system32")
+        || path_lower.contains("syswow64")
+        || path_lower.contains("\\windows\\system")
+        || path_lower.contains("\\windows\\drivers")
+        || path_lower.contains("\\windows\\winsxs")
+        || path_lower.contains("\\windows\\boot")
+        || path_lower.contains("\\windows\\fonts")
+        || path_lower.contains("system volume information")
+        || path_lower.contains("pagefile.sys")
+        || path_lower.contains("hiberfil.sys")
+        || path_lower.contains("\\recovery")
+        || path_lower.contains("\\boot\\");
+    if is_critical_ext || is_critical_path {
+        return RiskLevel::Critical;
+    }
+
+    // 级别二：安全清理 — 明确的临时文件或缓存
+    // 注意：必须在 AppData 判断之前先匹配子路径（Temp/Cache）
+    let is_safe_ext = matches!(ext_lower.as_str(), "tmp" | "temp" | "log" | "bak" | "chk" | "old" | "dmp");
+    let is_safe_path = path_lower.contains("\\temp\\")
+        || path_lower.ends_with("\\temp")
+        || path_lower.contains("\\tmp\\")
+        || path_lower.contains("\\cache\\")
+        || path_lower.contains("\\appdata\\local\\temp")
+        || path_lower.contains("\\appdata\\local\\cache")
+        || path_lower.contains("\\appdata\\locallow\\temp")
+        || path_lower.contains("\\microsoft\\windows\\temporary internet files")
+        || path_lower.contains("\\downloads\\");
+    if is_safe_ext || is_safe_path {
+        return RiskLevel::Safe;
+    }
+
+    // 级别三：软件损坏级 — AppData / Program Files 重要数据区
+    let is_high_path = path_lower.contains("\\appdata\\roaming")
+        || path_lower.contains("\\appdata\\local\\packages")
+        || path_lower.contains("\\appdata\\local\\microsoft")
+        || path_lower.contains("\\appdata\\local")
+        || path_lower.contains("\\program files")
+        || path_lower.contains("\\programdata")
+        || path_lower.contains("\\windows")
+        || matches!(ext_lower.as_str(), "exe" | "ini" | "reg" | "msi");
+    if is_high_path {
+        return RiskLevel::High;
+    }
+
+    // 级别四：用户数据谨慎级 — 文档/桌面/图片等
+    let is_user_data = path_lower.contains("\\documents")
+        || path_lower.contains("\\desktop")
+        || path_lower.contains("\\pictures")
+        || path_lower.contains("\\videos")
+        || path_lower.contains("\\music")
+        || path_lower.contains("\\onedrive")
+        || matches!(ext_lower.as_str(), "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "pdf" | "db" | "sqlite");
+    if is_user_data {
+        return RiskLevel::Caution;
+    }
+
+    // 其他：默认谨慎
+    let _ = is_dir;
+    RiskLevel::Caution
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.2} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{} Bytes", bytes)
+    }
+}
+
 #[tauri::command]
 fn analyze_with_ai(name: String, path: String, size: u64, is_dir: bool, extension: String) -> Result<String, String> {
-    let size_mb = size as f64 / 1024.0 / 1024.0;
-    let size_str = if size_mb >= 1024.0 {
-        format!("{:.2} GB", size_mb / 1024.0)
-    } else {
-        format!("{:.2} MB", size_mb)
-    };
-    
-    let ext_lower = extension.to_lowercase();
-    let is_dangerous = ext_lower == "dll" || ext_lower == "sys" || ext_lower == "ini" || path.contains("System32") || path.contains("Windows");
-    
-    let safety = if is_dangerous {
-        "⚠️ 危险 (不建议删除)"
-    } else if ext_lower == "tmp" || ext_lower == "temp" || ext_lower == "log" || ext_lower == "bak" || ext_lower == "chk" || path.contains("Temp") {
-        "🟢 安全 (建议清理)"
-    } else {
-        "🟡 谨慎 (确认后删除)"
+    let risk = assess_risk(&path, &extension, is_dir);
+
+    let (safety, suggestion, action) = match risk {
+        RiskLevel::Critical => (
+            "🔴 极度危险 (严禁删除)",
+            "该文件/文件夹是操作系统的核心组件或引导程序。**删除将直接导致 Windows 无法启动或系统崩溃**，必须保留。",
+            "❌ 尚然不可删除。"
+        ),
+        RiskLevel::High => (
+            "🟠 高风险 (不建议删除)",
+            "该路径属于已安装软件或系统配置区。**删除可能导致对应软件无法运行或丢失配置数据**，如非已卸载该软件则不建议操作。",
+            "⚠️ 除非确认已卸载对应软件，否则请保留。"
+        ),
+        RiskLevel::Caution => (
+            "🟡 谨慎处理 (确认后再删)",
+            "该文件/文件夹可能是您的个人数据或重要文件。**请先在资源管理器中打开核对内容**，确认无用后再执行清理，以免丢失重要个人数据。",
+            "🔍 建议先在资源管理器中查看内容后再决定。"
+        ),
+        RiskLevel::Safe => (
+            "🟢 安全 (建议清理)",
+            "这是系统或软件运行产生的临时或缓存文件。**删除不会对系统造成任何影响**，可放心清理以释放磁盘空间。",
+            "✅ 建议立即清理以释放空间。"
+        ),
     };
 
-    let suggestion = if is_dangerous {
-        "该文件是系统核心组件或关键配置文件。**删除可能导致操作系统或关联软件崩溃**。除非您极其确定其用途，否则**强烈建议保留**。"
-    } else if is_dir {
-        "该文件夹占用空间较大。若属于已卸载软件的残留文件夹、下载目录或缓存文件夹，可以**安全清理**。若不确定，请在资源管理器中打开核对内容后再做处理。"
-    } else if ext_lower == "tmp" || ext_lower == "temp" || ext_lower == "chk" {
-        "这是系统或软件运行产生的临时文件。软件关闭后这些文件已无用处，**完全可以安全删除**以释放磁盘空间。"
-    } else if ext_lower == "log" {
-        "这是程序运行时记录的日志文件。只用于排查错误，日常使用中无任何作用，**可以直接删除**。"
-    } else if ext_lower == "exe" || ext_lower == "msi" {
-        "这是可执行程序或软件安装包。如果是已安装软件的安装包，**建议清理**；如果是正在运行软件的主程序（如放在桌面的软件），请务必保留。"
-    } else if ext_lower == "zip" || ext_lower == "rar" || ext_lower == "7z" || ext_lower == "tar" || ext_lower == "gz" {
-        "这是压缩包文件。如果该文件已经解压过，或者不需要里面的归档内容，**可以安全删除**。如果不确定，建议解压核对后清理。"
-    } else if ext_lower == "mp4" || ext_lower == "mkv" || ext_lower == "avi" || ext_lower == "mov" || ext_lower == "wmv" {
-        "这是视频媒体文件，占用空间较大。如果不是您需要收藏的音视频资料，**可以清理**以释放大量空间。"
-    } else if ext_lower == "jpg" || ext_lower == "jpeg" || ext_lower == "png" || ext_lower == "gif" {
-        "这是图片图像文件。请确认是否为您的照片或重要素材。若不是（例如临时下载的壁纸或缓存图），可以删除。"
-    } else {
-        "这是常见的数据或文档文件。请根据该文件存放的路径以及您的使用需求来判断是否需要保留。"
-    };
+    let size_str = format_size(size);
 
     let md_report = format!(
         "### 🧠 AI 智能诊断报告\n\n\
          - **文件名**: `{}`\n\
          - **文件路径**: `{}`\n\
          - **文件大小**: `{}`\n\
-         - **清理安全度**: **{}**\n\n\
+         - **风险等级**: **{}**\n\n\
          #### 建议说明:\n\
          {}\n\n\
          #### 推荐操作:\n\
          {}",
-        name,
-        path,
-        size_str,
-        safety,
-        suggestion,
-        if safety.contains("安全") {
-            "✅ 建议立即清理以释放空间。"
-        } else if safety.contains("危险") {
-            "❌ 强烈建议保留，不要删除。"
-        } else {
-            "🔍 请在下方点击“在资源管理器中定位”确认内容后再行删除。"
-        }
+        name, path, size_str, safety, suggestion, action
     );
 
     Ok(md_report)
+}
+
+#[tauri::command]
+async fn batch_analyze_with_deepseek(files: Vec<scanner::FileInfo>) -> Result<std::collections::HashMap<String, String>, String> {
+    use std::collections::HashMap;
+    use std::env;
+    use reqwest::Client;
+    use serde_json::json;
+
+    let api_key = env::var("DEEPSEEK_API_KEY").unwrap_or_else(|_| "sk-3e11f746dd6847bbbccf530b61a8c788".to_string());
+    
+    // Fallback to Mock if no real API key is configured
+    if api_key.is_empty() {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let mut mock = HashMap::new();
+        for f in files {
+            let risk = assess_risk(&f.path, &f.extension, f.is_dir);
+            let msg = match risk {
+                RiskLevel::Critical => format!(
+                    "### 🔴 极度危险 (严禁删除)\n\
+                    - **路径**: {}\n\
+                    - **大小**: {}\n\
+                    - **作用**: 操作系统核心组件或引导文件\n\
+                    - **删除后果**: 将直接导致 Windows 无法启动或系统崩溃，严禁删除",
+                    f.path, format_size(f.size)
+                ),
+                RiskLevel::High => format!(
+                    "### 🟠 高风险 (不建议删除)\n\
+                    - **路径**: {}\n\
+                    - **大小**: {}\n\
+                    - **作用**: 已安装软件数据或系统配置文件\n\
+                    - **删除后果**: 可能导致软件无法启动或丢失重要配置，请谨慎操作",
+                    f.path, format_size(f.size)
+                ),
+                RiskLevel::Caution => format!(
+                    "### 🟡 谨慎处理 (确认后再删)\n\
+                    - **路径**: {}\n\
+                    - **大小**: {}\n\
+                    - **作用**: 用户个人数据或重要文件\n\
+                    - **删除后果**: 可能丢失个人文件或重要数据，删前请先在资源管理器中确认内容",
+                    f.path, format_size(f.size)
+                ),
+                RiskLevel::Safe => format!(
+                    "### 🟢 安全 (建议清理)\n\
+                    - **路径**: {}\n\
+                    - **大小**: {}\n\
+                    - **作用**: 临时文件或缓存文件\n\
+                    - **删除后果**: 释放磁盘空间，对系统没有任何不良影响",
+                    f.path, format_size(f.size)
+                ),
+            };
+            mock.insert(f.path.clone(), msg);
+        }
+        return Ok(mock);
+    }
+
+
+    let mut file_summaries = String::new();
+    for (i, f) in files.iter().enumerate() {
+        if i > 50 { break; } // limit to 50 for API safety
+        let t = if f.is_dir { "Directory" } else { "File" };
+        
+        let mut sample_contents = String::new();
+        if f.is_dir {
+            if let Ok(entries) = std::fs::read_dir(&f.path) {
+                let mut samples = Vec::new();
+                for entry in entries.filter_map(|e| e.ok()).take(10) {
+                    if let Ok(file_name) = entry.file_name().into_string() {
+                        samples.push(file_name);
+                    }
+                }
+                if !samples.is_empty() {
+                    sample_contents = format!("Sample Contents: [{}]", samples.join(", "));
+                }
+            }
+        }
+        
+        file_summaries.push_str(&format!("Name: {}, Path: {}, SizeBytes: {}, Type: {}, Extension: {} {}\n", f.name, f.path, f.size, t, f.extension, sample_contents));
+    }
+
+    let prompt = format!(
+        "你是一个专业的 Windows 磁盘清理助手。请分析以下文件/文件夹列表。\n\
+        对于每个项目，请严格根据它所在的完整 'Path' (路径) 来判断上下文。如果它是一个文件夹（Type: Directory），我会提供 'Sample Contents' (下级内容抽样)，请你务必结合这些子文件特征来综合推断该文件夹的真实功能与删除风险。\n\
+        【重要安全规则】：\n\
+        凡是路径中包含 'AppData'、'Program Files'、'ProgramData'、'Windows'、'System32'、'SysWOW64'、'Boot'、'Recovery'、'System Volume Information' 等系统或软件核心目录的，无论它叫什么，请务必将其判定为【🔴 危险】或【🟡 极度谨慎】，警告用户其中包含重要系统/软件数据，删除将导致系统崩溃或数据丢失。\n\
+        你必须返回一个 JSON 对象，其中 Key 是我提供的确切 'Name'，Value 是你分析的 Markdown 字符串。\n\
+        在 Markdown 字符串中，你必须严格使用以下模板格式输出（确保有这些粗体字段）：\n\n\
+        ### [判定结果标题，例如：🟢 安全 (建议清理) / 🟡 谨慎 / 🔴 危险]\n\
+        - **路径**: [原样输出完整路径]\n\
+        - **大小**: [将 SizeBytes 转换为可读格式，如 KB/MB/GB]\n\
+        - **作用**: [用中文解释它的作用，如果是文件夹，请结合 Sample Contents 进行深度解读]\n\
+        - **删除后果**: [说明如果删除会导致什么后果]\n\n\
+        待分析的文件列表：\n{}", file_summaries
+    );
+
+    let client = Client::new();
+    let res = client.post("https://api.deepseek.com/chat/completions")
+        .header("Authorization", format!("Bearer {}", api_key))
+        .json(&json!({
+            "model": "deepseek-chat",
+            "messages": [
+                {"role": "user", "content": prompt}
+            ],
+            "response_format": {"type": "json_object"}
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("网络错误: {}", e))?;
+
+    let json_res: serde_json::Value = res.json().await.map_err(|e| format!("解析错误: {}", e))?;
+    let content = json_res["choices"][0]["message"]["content"].as_str().unwrap_or("{}");
+    
+    let parsed: HashMap<String, String> = serde_json::from_str(content).unwrap_or_default();
+    
+    let mut path_mapped = HashMap::new();
+    for f in files {
+        if let Some(analysis) = parsed.get(&f.name) {
+            path_mapped.insert(f.path.clone(), analysis.clone());
+        }
+    }
+
+    Ok(path_mapped)
+}
+
+#[tauri::command]
+async fn save_batch_ai_analysis(results: std::collections::HashMap<String, String>) -> Result<(), String> {
+    db::save_batch(results)
+}
+
+#[tauri::command]
+async fn get_batch_ai_analysis(paths: Vec<String>) -> Result<std::collections::HashMap<String, String>, String> {
+    db::get_batch(paths)
+}
+
+#[tauri::command]
+async fn delete_cache_entry(path: String) -> Result<(), String> {
+    db::delete_cache(&path)
+}
+
+#[tauri::command]
+async fn get_default_scan_dir() -> Result<String, String> {
+    let dir = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| "C:\\".to_string());
+    Ok(dir)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -155,8 +375,14 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
         scan_junk_files, 
         get_directory_size, 
+        analyze_disk_space_deep,
         scan_large_files, 
         analyze_with_ai,
+        batch_analyze_with_deepseek,
+        save_batch_ai_analysis,
+        get_batch_ai_analysis,
+        delete_cache_entry,
+        get_default_scan_dir,
         select_directory,
         delete_file,
         delete_directory,
@@ -164,6 +390,13 @@ pub fn run() {
         reveal_in_explorer
     ])
     .setup(|app| {
+      use tauri::Manager;
+      if let Ok(app_data_dir) = app.path().app_data_dir() {
+          if let Err(e) = db::init_db(app_data_dir) {
+              eprintln!("Failed to init DB: {}", e);
+          }
+      }
+
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()

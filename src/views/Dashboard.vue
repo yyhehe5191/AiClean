@@ -10,7 +10,8 @@ import {
   FileText, 
   CheckCircle, 
   Info, 
-  ArrowLeft
+  ArrowLeft,
+  HardDrive
 } from 'lucide-vue-next'
 
 interface FileInfo {
@@ -67,6 +68,21 @@ const sizeByCategory = computed(() => {
       map[file.category] += file.size
     } else {
       map.UserTemp += file.size
+    }
+  })
+  return map
+})
+
+// 选中的分类总大小
+const selectedSizeByCategory = computed(() => {
+  const map: Record<string, number> = { UserTemp: 0, SystemTemp: 0, LogFiles: 0 }
+  allFiles.value.forEach(file => {
+    if (selectedPaths.value.has(file.path)) {
+      if (map[file.category] !== undefined) {
+        map[file.category] += file.size
+      } else {
+        map.UserTemp += file.size
+      }
     }
   })
   return map
@@ -231,17 +247,20 @@ const toggleCategoryExpand = (catId: string) => {
 
     <!-- 3. 扫描完毕状态 (Scanned) -->
     <div v-else-if="status === 'scanned'" class="flex-1 flex flex-col space-y-6 overflow-hidden">
-      <!-- 统计顶部面板 -->
-      <div class="fluent-panel p-6 flex justify-between items-center">
-        <div>
-          <p class="text-sm font-medium text-gray-400">发现垃圾数据大小</p>
-          <h3 class="text-4xl font-extrabold text-gray-800 mt-1">
-            {{ formatBytes(totalSize) }}
-          </h3>
-          <p class="text-xs text-gray-500 mt-2 flex items-center space-x-1">
-            <Info class="w-3.5 h-3.5 text-gray-400" />
-            <span>已选中大小: {{ formatBytes(selectedTotalSize) }} (已选择 {{ selectedPaths.size }} 个项)</span>
-          </p>
+      <!-- 统计顶部面板 (仿电脑管家风格) -->
+      <div class="fluent-panel p-6 flex justify-between items-center bg-gradient-to-r from-blue-50 to-white dark:from-gray-800 dark:to-gray-900 border-l-4 border-l-primary shadow-sm">
+        <div class="flex items-center space-x-5">
+          <div class="w-16 h-16 bg-blue-100 dark:bg-blue-900/30 rounded-2xl flex items-center justify-center text-primary shadow-inner">
+            <HardDrive class="w-8 h-8" />
+          </div>
+          <div>
+            <h3 class="text-2xl font-bold text-gray-800 dark:text-gray-100">
+              共发现{{ formatBytes(totalSize) }}可清理项
+            </h3>
+            <p class="text-sm text-primary font-medium mt-1">
+              清理所选项可释放 {{ formatBytes(selectedTotalSize) }}
+            </p>
+          </div>
         </div>
         <div class="flex items-center space-x-3">
           <button 
@@ -255,13 +274,12 @@ const toggleCategoryExpand = (catId: string) => {
             @click="startClean"
             :disabled="selectedPaths.size === 0"
             :class="[
-              'px-6 py-3 rounded-xl text-sm font-medium transition-all shadow-md flex items-center space-x-2',
+              'px-8 py-3 rounded-xl text-base font-semibold transition-all shadow-md flex items-center space-x-2',
               selectedPaths.size > 0 
-                ? 'bg-red-500 hover:bg-red-600 text-white hover:shadow-lg' 
+                ? 'bg-primary hover:bg-primary-hover text-white shadow-primary/30' 
                 : 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none'
             ]"
           >
-            <Trash2 class="w-4 h-4" />
             <span>立即清理</span>
           </button>
         </div>
@@ -302,8 +320,8 @@ const toggleCategoryExpand = (catId: string) => {
               </button>
             </div>
             <div class="text-right flex items-center space-x-4">
-              <span class="text-sm font-semibold text-gray-700">
-                {{ formatBytes(sizeByCategory[cat.id]) }}
+              <span class="text-sm font-semibold text-gray-600">
+                <span class="text-primary">{{ formatBytes(selectedSizeByCategory[cat.id]) }}</span> / {{ formatBytes(sizeByCategory[cat.id]) }}
               </span>
             </div>
           </div>
