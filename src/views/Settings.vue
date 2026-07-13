@@ -189,6 +189,11 @@ onMounted(() => {
                 <Eye v-else class="w-4 h-4" />
               </button>
             </div>
+            <!-- 提示信息 -->
+            <p v-if="!config.deepseek_api_key" class="text-[11px] text-amber-500 dark:text-amber-400 mt-1 flex items-center transition-all duration-300">
+              <span>💡 秘钥为空时将启用极速本地评估（Mock 模式）</span>
+            </p>
+
           </div>
 
           <!-- Chunk Size -->
