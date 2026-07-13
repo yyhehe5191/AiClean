@@ -1,4 +1,5 @@
 {
+  "deepseek_api_key": "",
   "deepseek_chunk_size": 30,
-  "deepseek_api_key": "sk-3e11f746dd6847bbbccf530b61a8c788"
+  "delete_to_recycle_bin": true
 }

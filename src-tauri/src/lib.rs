@@ -30,32 +30,110 @@ fn select_directory() -> Result<String, String> {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct AppConfig {
+    #[serde(default)]
+    deepseek_api_key: String,
+    #[serde(default = "default_chunk_size")]
+    deepseek_chunk_size: usize,
+    #[serde(default = "default_recycle_bin")]
+    delete_to_recycle_bin: bool,
+}
+
+fn default_chunk_size() -> usize {
+    30
+}
+
+fn default_recycle_bin() -> bool {
+    false
+}
+
+fn get_config_path() -> std::path::PathBuf {
+    if std::path::Path::new("config.json").exists() {
+        std::path::PathBuf::from("config.json")
+    } else if std::path::Path::new("../config.json").exists() {
+        std::path::PathBuf::from("../config.json")
+    } else {
+        std::path::PathBuf::from("config.json")
+    }
+}
+
+fn should_use_recycle_bin() -> bool {
+    let path = get_config_path();
+    if !path.exists() {
+        return false;
+    }
+    if let Ok(content) = std::fs::read_to_string(&path) {
+        if let Ok(config) = serde_json::from_str::<serde_json::Value>(&content) {
+            return config["delete_to_recycle_bin"].as_bool().unwrap_or(false);
+        }
+    }
+    false
+}
+
+#[tauri::command]
+async fn get_config() -> Result<AppConfig, String> {
+    let path = get_config_path();
+    if !path.exists() {
+        return Ok(AppConfig {
+            deepseek_api_key: "".to_string(),
+            deepseek_chunk_size: 30,
+            delete_to_recycle_bin: false,
+        });
+    }
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let config: AppConfig = serde_json::from_str(&content).unwrap_or_else(|_| AppConfig {
+        deepseek_api_key: "".to_string(),
+        deepseek_chunk_size: 30,
+        delete_to_recycle_bin: false,
+    });
+    Ok(config)
+}
+
+#[tauri::command]
+async fn save_config(config: AppConfig) -> Result<(), String> {
+    let path = get_config_path();
+    let content = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn delete_file(path: String) -> Result<(), String> {
     let _ = db::delete_cache(&path);
-    std::fs::remove_file(&path).map_err(|e| e.to_string())
+    if should_use_recycle_bin() {
+        trash::delete(&path).map_err(|e| e.to_string())
+    } else {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
 async fn delete_directory(path: String) -> Result<(), String> {
     let _ = db::delete_cache_prefix(&path);
-    std::fs::remove_dir_all(&path).map_err(|e| e.to_string())
+    if should_use_recycle_bin() {
+        trash::delete(&path).map_err(|e| e.to_string())
+    } else {
+        std::fs::remove_dir_all(&path).map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
 async fn clean_files(paths: Vec<String>) -> Result<u64, String> {
     let mut cleaned_size = 0;
+    let use_recycle = should_use_recycle_bin();
     for path in paths {
         if let Ok(metadata) = std::fs::metadata(&path) {
             let size = metadata.len();
-            if metadata.is_dir() {
-                if std::fs::remove_dir_all(&path).is_ok() {
-                    cleaned_size += size;
-                }
+            let success = if use_recycle {
+                trash::delete(&path).is_ok()
+            } else if metadata.is_dir() {
+                std::fs::remove_dir_all(&path).is_ok()
             } else {
-                if std::fs::remove_file(&path).is_ok() {
-                    cleaned_size += size;
-                }
+                std::fs::remove_file(&path).is_ok()
+            };
+            if success {
+                cleaned_size += size;
             }
         }
     }
@@ -449,7 +527,9 @@ pub fn run() {
         delete_file,
         delete_directory,
         clean_files,
-        reveal_in_explorer
+        reveal_in_explorer,
+        get_config,
+        save_config
     ])
     .setup(|app| {
       use tauri::Manager;

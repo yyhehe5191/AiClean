@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { LayoutDashboard, PieChart, HardDrive, Sparkles, Sun, Moon } from 'lucide-vue-next'
+import { LayoutDashboard, PieChart, HardDrive, Sparkles, Sun, Moon, Settings } from 'lucide-vue-next'
 import { isDark, toggleDark } from '../composables/useTheme'
 
 const router = useRouter()
@@ -38,12 +38,23 @@ const menuItems = [
     activeIcon: 'text-emerald-500',
     activeText: 'text-emerald-600 dark:text-emerald-400 font-bold'
   },
+  { 
+    name: 'Settings', 
+    path: '/settings', 
+    icon: Settings, 
+    label: '系统设置',
+    activeBg: 'from-amber-500/10 to-transparent',
+    activeBar: 'bg-amber-500',
+    activeIcon: 'text-amber-500',
+    activeText: 'text-amber-600 dark:text-amber-400 font-bold'
+  },
 ]
 
 const navigateTo = (path: string) => {
   router.push(path)
 }
 </script>
+
 
 <template>
   <div class="w-64 h-full bg-white/40 dark:bg-slate-900/60 backdrop-blur-md border-r border-white/50 dark:border-slate-700/50 flex flex-col pt-8 pb-6 transition-colors duration-500">

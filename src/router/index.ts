@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import Dashboard from '../views/Dashboard.vue'
 import Analyzer from '../views/Analyzer.vue'
 import Scanner from '../views/Scanner.vue'
+import Settings from '../views/Settings.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -20,8 +21,14 @@ const router = createRouter({
       path: '/scanner',
       name: 'Scanner',
       component: Scanner
+    },
+    {
+      path: '/settings',
+      name: 'Settings',
+      component: Settings
     }
   ]
 })
 
 export default router
+

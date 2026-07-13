@@ -207,6 +207,20 @@ const startClean = async () => {
   }
 }
 
+// 返回已更新的扫描结果（不重新扫描，秒回）
+const goBackToResults = () => {
+  // 过滤掉已成功清理的路径
+  allFiles.value = allFiles.value.filter(file => !selectedPaths.value.has(file.path))
+  totalSize.value = allFiles.value.reduce((sum, file) => sum + file.size, 0)
+  selectedPaths.value.clear()
+  
+  if (allFiles.value.length === 0) {
+    status.value = 'idle'
+  } else {
+    status.value = 'scanned'
+  }
+}
+
 // 重置回首页
 const reset = () => {
   status.value = 'idle'
@@ -421,10 +435,10 @@ const handleScroll = (event: Event, catId: string) => {
       <p class="text-gray-400 dark:text-slate-500 mb-8 max-w-md text-sm">你的电脑现在如火箭般轻盈 🚀</p>
       
       <button 
-        @click="reset"
+        @click="goBackToResults"
         class="bg-primary hover:bg-primary-hover text-white font-medium py-3 px-8 rounded-full shadow-lg hover:shadow-xl transition-all duration-300 flex items-center space-x-2"
       >
-        <span>返回首页</span>
+        <span>返回</span>
       </button>
     </div>
   </div>
